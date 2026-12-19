@@ -1295,3 +1295,73 @@ func TestForwardRemovesHiddenCharactersFromOriginalNames(t *testing.T) {
 
 	require.Equal(t, []string{"invoicegpj.exe x"}, attachmentNames(parsedOf(t, raw.Data)))
 }
+
+// replacedDraft is the old version of a draft that is a reply.
+func replacedDraft() *mail.Message {
+	return &mail.Message{
+		MessageID: "<old@x>", InReplyTo: "<m2@x>", References: []string{"<m1@x>", "<m2@x>"},
+	}
+}
+
+func TestBuildKeepsTheThreadOfTheReplacedDraft(t *testing.T) {
+	bc := newContext()
+	bc.ForDraft, bc.Replaces = true, replacedDraft()
+	raw := mustBuild(t, mail.Compose{To: []string{"bob@x"}, Subject: "Re: Plan", Body: "New text"}, bc)
+
+	h := headerOf(t, raw.Data)
+	require.Equal(t, "<m2@x>", h.Get("In-Reply-To"))
+	require.Equal(t, "<m1@x> <m2@x>", h.Get("References"))
+	require.NotContains(t, string(raw.Data), "old@x", "the old version is not a part of the thread")
+	require.Equal(t, "Re: Plan", h.Get("Subject"))
+}
+
+// The user can write a draft in any program, so its IDs are not trusted.
+func TestBuildLeavesOutAHostileThreadOfTheReplacedDraft(t *testing.T) {
+	bc := newContext()
+	bc.ForDraft, bc.Replaces = true, replacedDraft()
+	bc.Replaces.InReplyTo = "<m2@x>" + hostile
+	bc.Replaces.References = []string{"<m1@x>", "<m2@x>" + hostile}
+	raw := mustBuild(t, mail.Compose{To: []string{"bob@x"}, Body: "New text"}, bc)
+
+	h := headerOf(t, raw.Data)
+	require.Empty(t, h.Get("In-Reply-To"))
+	require.Equal(t, "<m1@x>", h.Get("References"))
+	require.NotContains(t, string(raw.Data), "evil@x")
+}
+
+func TestBuildKeepsTheAttachmentsOfTheReplacedDraft(t *testing.T) {
+	kept := []mail.Attachment{{
+		AttachmentInfo: mail.AttachmentInfo{Filename: "plan.pdf", ContentType: "application/pdf"}, Data: []byte("old"),
+	}}
+	c := mail.Compose{Body: "x", Attachments: []mail.OutgoingAttachment{
+		{Filename: "new.txt", ContentType: "text/plain", Data: []byte("new")},
+	}}
+	names := func(bc BuildContext) []string {
+		var out []string
+		for _, a := range OutgoingAttachments(c, bc) {
+			out = append(out, a.Filename)
+		}
+		return out
+	}
+
+	require.Equal(t, []string{"plan.pdf", "new.txt"},
+		names(BuildContext{Replaces: replacedDraft(), OriginalAttachments: kept}))
+	require.Equal(t, []string{"new.txt"}, names(BuildContext{OriginalAttachments: kept}),
+		"a message that replaces nothing does not get them")
+}
+
+// A reply has its own thread, and a forward chooses its attachments itself.
+func TestReplyAndForwardDoNotUseTheReplacedDraft(t *testing.T) {
+	bc := newContext()
+	bc.Original, bc.Replaces = originalMessage(), replacedDraft()
+	bc.Replaces.InReplyTo = "<other@x>"
+	bc.OriginalAttachments = []mail.Attachment{{AttachmentInfo: mail.AttachmentInfo{Filename: "plan.pdf"}, Data: []byte("old")}}
+
+	h := headerOf(t, mustBuild(t, mail.Compose{ReplyTo: replyTo(false), Body: "ok"}, bc).Data)
+	require.Equal(t, "<m2@x>", h.Get("In-Reply-To"))
+	require.Equal(t, "<m0@x> <m1@x> <m2@x>", h.Get("References"))
+
+	fwd := mail.Compose{ForwardOf: forwardOf(), To: []string{"bob@x"}}
+	require.Empty(t, headerOf(t, mustBuild(t, fwd, bc).Data).Get("In-Reply-To"))
+	require.Empty(t, OutgoingAttachments(fwd, bc))
+}
