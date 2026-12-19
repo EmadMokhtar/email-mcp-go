@@ -214,6 +214,12 @@ the swap. No tool lets the agent write or change a row.
   cleaner, the check of shown addresses, a new Message-ID and Date.
 - The server refuses a message without the `\Draft` flag before anything
   changes (the same check as `DiscardDraft`).
+- A new version without a body is refused before anything changes. An agent that
+  wants to change only a header could otherwise replace the text of the draft
+  with nothing.
+- A draft that waits in the outbox, or that is being sent, is refused. The outbox
+  has its own copy of the old text. That copy would still go out, and the new
+  version would stay in the Drafts folder as if it was never sent.
 - An account without a Trash folder that email-mcp can find is refused before
   anything is saved. The old version would have no place to go, and each update
   would leave a second copy.

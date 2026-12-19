@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -156,6 +157,34 @@ func (e *writeEnv) withAttachment(name string, size int) func(*mail.Message) {
 	return func(m *mail.Message) { m.Attachments = []mail.AttachmentInfo{info} }
 }
 
+// queueDraft puts a send of the saved draft in the outbox, in its undo window, and
+// returns the id of the send.
+func (e *writeEnv) queueDraft(a *account.Account, ref mail.Ref) string {
+	e.t.Helper()
+	msg := &mail.RawMessage{From: "me@example.com", Recipients: []string{"bob@example.com"}, Data: []byte("Subject: Plan\r\n\r\nOld")}
+	item, err := e.outbox.Enqueue(e.ctx(), e.f.tenant, a.ID, msg, time.Minute, ref)
+	require.NoError(e.t, err)
+	return item.ID
+}
+
+// The outbox holds the old text. After an update, that text would still go out,
+// and the new version would stay in the Drafts folder as if it was never sent.
+func TestUpdateDraftWorksAfterTheSendIsCancelled(t *testing.T) {
+	env := newWriteEnv(t)
+	a := env.account(level(account.MailSend))
+	ref := env.agentDraft(a, mail.Compose{Subject: "Plan", Body: "Old"})
+	update := DraftUpdate{Message: mail.Compose{Subject: "Plan", Body: "New"}}
+	sendID := env.queueDraft(a, ref)
+	_, err := env.svc.UpdateDraft(env.ctx(), a.ID, ref, update)
+	require.ErrorIs(t, err, ErrDraftQueued)
+
+	require.NoError(t, env.svc.CancelSend(env.ctx(), a.ID, sendID))
+
+	res, err := env.svc.UpdateDraft(env.ctx(), a.ID, ref, update)
+	require.NoError(t, err)
+	require.Equal(t, mail.Ref("draft-2"), res.Ref)
+}
+
 func TestUpdateDraftReplacesTheDraft(t *testing.T) {
 	env := newWriteEnv(t)
 	a := env.account(level(account.MailDraft))
@@ -251,6 +280,13 @@ func TestUpdateDraftRefusals(t *testing.T) {
 		}), mail.ErrTooLarge, "too_large", store.DraftOriginAgent},
 		{"both bodies", nil, with(func(u *DraftUpdate) { u.Message.HTMLBody = "<p>Other</p>" }),
 			ErrBodyAndHTML, "invalid_request", store.DraftOriginAgent},
+		{"no body", nil, with(func(u *DraftUpdate) { u.Message.Body = "" }),
+			ErrNoBody, "invalid_request", store.DraftOriginAgent},
+		{"only white space", nil, with(func(u *DraftUpdate) { u.Message.Body = " \n\t" }),
+			ErrNoBody, "invalid_request", store.DraftOriginAgent},
+		{"the draft waits in the outbox", func(env *writeEnv, a *account.Account, ref mail.Ref) {
+			env.queueDraft(a, ref)
+		}, newText, ErrDraftQueued, "draft_queued", store.DraftOriginAgent},
 		{"a reply", nil, with(func(u *DraftUpdate) { u.Message.ReplyTo = &mail.ReplyRef{Ref: "r1"} }),
 			ErrInvalidRequest, "invalid_request", store.DraftOriginAgent},
 		{"a forward", nil, with(func(u *DraftUpdate) { u.Message.ForwardOf = new(mail.Ref("r1")) }),

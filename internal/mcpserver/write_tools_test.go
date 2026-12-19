@@ -1158,6 +1158,13 @@ func TestUpdateDraftTool(t *testing.T) {
 		require.Len(t, searchRefs(t, e, a, "@drafts"), 1)
 	})
 
+	t.Run("a new version without a body is refused", func(t *testing.T) {
+		res := callIn(t, e, "update_draft", map[string]any{"account": id, "ref": out["ref"], "to": []any{"you@example.com", "bob@example.com"}, "subject": "Plan"})
+		require.True(t, res.IsError)
+		require.Contains(t, textOf(t, res), "body or html_body")
+		require.Equal(t, []any{out["ref"]}, searchRefs(t, e, a, "@drafts"), "the text of the draft is still there")
+	})
+
 	t.Run("a draft of the user is refused", func(t *testing.T) {
 		imapSrv.Append("Drafts", []byte("From: me@example.com\r\nSubject: Mine\r\nMessage-ID: <u1@example.com>\r\n\r\nMy text\r\n"), imap.FlagDraft)
 		before := searchRefs(t, e, a, "@drafts")
@@ -1168,7 +1175,7 @@ func TestUpdateDraftTool(t *testing.T) {
 			}
 			res := callIn(t, e, "update_draft", map[string]any{"account": id, "ref": ref, "body": "Changed"})
 			require.True(t, res.IsError)
-			require.Contains(t, textOf(t, res), "The user wrote this draft")
+			require.Contains(t, textOf(t, res), "the user wrote it or changed it")
 			require.True(t, strings.HasSuffix(textOf(t, res), endNoRepeat))
 		}
 		require.ElementsMatch(t, before, searchRefs(t, e, a, "@drafts"))
@@ -1485,7 +1492,11 @@ func TestWriteToolErrorMapping(t *testing.T) {
 		{"attachments too large for a new version", "update_draft", mail.ErrTooLarge, "too_large",
 			[]string{"10 MB", "attachments"}, []string{"body_format"}, endNoRepeat},
 		{"a draft of the user", "update_draft", service.ErrUserDraft, "user_draft",
-			[]string{"The user wrote this draft", "Nothing was changed"}, nil, endNoRepeat},
+			[]string{"no record", "the user wrote it or changed it", "older version of email-mcp", "Nothing was changed"}, nil, endNoRepeat},
+		{"a new version without a body", "update_draft", service.ErrNoBody, "no_body",
+			[]string{"body or html_body", "whole draft", "Nothing was changed"}, nil, endNoRepeat},
+		{"a draft that waits in the outbox", "update_draft", service.ErrDraftQueued, "draft_queued",
+			[]string{"waits to be sent", "cancel_send", "Nothing was changed"}, nil, endNoRepeat},
 		{"no Trash for the old version", "update_draft", service.ErrNoTrashFolder, "no_trash_folder",
 			[]string{"no Trash folder", "Nothing was changed"}, nil, endNoRepeat},
 		{"not a draft to change", "update_draft", service.ErrNotADraft, "not_a_draft",

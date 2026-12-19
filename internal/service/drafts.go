@@ -69,6 +69,16 @@ var (
 	// ErrNoTrashFolder means that the account has no Trash folder, so the old
 	// version of a draft has no place to go. It matches ErrInvalidRequest.
 	ErrNoTrashFolder = fmt.Errorf("%w: the account has no Trash folder for the old version of the draft", ErrInvalidRequest)
+
+	// ErrNoBody means that a new version of a draft has no text. The update
+	// replaces the whole draft, so the text of the old version would be gone. It
+	// matches ErrInvalidRequest.
+	ErrNoBody = fmt.Errorf("%w: the new version of the draft has no body", ErrInvalidRequest)
+
+	// ErrDraftQueued means that the draft waits in the outbox, or is being sent.
+	// The outbox has its own copy of the old text, and that copy would still go
+	// out. It matches ErrInvalidRequest.
+	ErrDraftQueued = fmt.Errorf("%w: the draft waits in the outbox to be sent", ErrInvalidRequest)
 )
 
 // DraftReplaceError means that the new version of a draft was saved, and that the
@@ -143,9 +153,10 @@ func (s *Service) DiscardDraft(ctx context.Context, id account.AccountID, ref ma
 //
 // The order is what keeps the draft of the user safe:
 //  1. The permission, before the mailbox is read.
-//  2. The checks: the message is a draft, the agent wrote it (see
-//     checkAgentDraft), and the account has a Trash folder. Without one, each
-//     update would leave a second copy.
+//  2. The checks: the new version has a body, the message is a draft, the agent
+//     wrote it (see checkAgentDraft), it does not wait in the outbox, and the
+//     account has a Trash folder. Without one, each update would leave a second
+//     copy.
 //  3. The new version is built and saved.
 //  4. Only then the old version goes to Trash. So a failure at any point leaves
 //     at least one version. When this last step fails, the error is a
@@ -170,6 +181,8 @@ func (s *Service) replaceDraft(ctx context.Context, acc access, b mail.Backend, 
 		return nil, fmt.Errorf("%w: a new version of a draft keeps the thread of the old one", ErrInvalidRequest)
 	case u.Message.Body != "" && u.Message.HTMLBody != "":
 		return nil, ErrBodyAndHTML
+	case strings.TrimSpace(u.Message.Body) == "" && strings.TrimSpace(u.Message.HTMLBody) == "":
+		return nil, ErrNoBody
 	}
 
 	old, err := b.GetMessage(ctx, ref, mail.BodyOptions{Format: mail.BodyNone})
@@ -184,6 +197,13 @@ func (s *Service) replaceDraft(ctx context.Context, acc access, b mail.Backend, 
 	}
 	if err := s.checkAgentDraft(ctx, acc, ref, old); err != nil {
 		return nil, err
+	}
+	queued, err := s.d.Store.DraftWaitsInOutbox(ctx, acc.Principal.Tenant, acc.Account.ID, string(ref))
+	if err != nil {
+		return nil, err
+	}
+	if queued {
+		return nil, ErrDraftQueued
 	}
 	folders, err := b.ListFolders(ctx)
 	if err != nil {

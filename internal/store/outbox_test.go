@@ -720,3 +720,32 @@ func TestIsBusy(t *testing.T) {
 	require.False(t, IsBusy(ErrNotFound))
 	require.False(t, IsBusy(context.Canceled))
 }
+
+// update_draft asks this, so it never changes a draft whose old text still goes
+// out.
+func TestDraftWaitsInOutbox(t *testing.T) {
+	ctx := context.Background()
+	s, acct := newOutboxStore(t)
+	require.NoError(t, s.CreateAccount(ctx, testAccount(LocalTenantID, "acct2", outboxStart)))
+	waits := func(a account.AccountID, ref string) bool {
+		t.Helper()
+		got, err := s.DraftWaitsInOutbox(ctx, LocalTenantID, a, ref)
+		require.NoError(t, err)
+		return got
+	}
+	require.False(t, waits(acct, "d1"))
+
+	row := outboxItem("i1", acct, outboxStart)
+	row.DraftRef = "d1"
+	createOutbox(t, s, row)
+	require.True(t, waits(acct, "d1"), "queued")
+	require.False(t, waits(acct, "d2"), "another draft")
+	require.False(t, waits("acct2", "d1"), "another account")
+
+	_, err := s.ClaimOutbox(ctx, LocalTenantID, "i1", outboxStart)
+	require.NoError(t, err)
+	require.True(t, waits(acct, "d1"), "sending")
+
+	require.NoError(t, s.FinishOutboxSent(ctx, LocalTenantID, "i1", outboxStart))
+	require.False(t, waits(acct, "d1"), "sent")
+}

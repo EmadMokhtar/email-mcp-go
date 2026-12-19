@@ -80,6 +80,8 @@ const (
 	codeDraftFrom           = "draft_from_mismatch"
 	codeUserDraft           = "user_draft"
 	codeNoTrashFolder       = "no_trash_folder"
+	codeDraftQueued         = "draft_queued"
+	codeNoBody              = "no_body"
 	codeBadMessage          = "bad_message"
 	codeConflict            = "conflict"
 	codeTooLate             = "too_late"
@@ -216,12 +218,19 @@ func toolError(tool string, err error) *toolFailure {
 	// tool must give the advice for a read (body_format "none").
 	case isMsg:
 		return msgFail
-	// ErrUserDraft, ErrNoTrashFolder, ErrNotADraft, ErrBodyAndHTML,
-	// ErrDraftUnreadable, ErrHiddenAddress and ErrInexactDomain match
-	// ErrInvalidRequest too, so they come first.
+	// ErrUserDraft, ErrDraftQueued, ErrNoBody, ErrNoTrashFolder, ErrNotADraft,
+	// ErrBodyAndHTML, ErrDraftUnreadable, ErrHiddenAddress and ErrInexactDomain
+	// match ErrInvalidRequest too, so they come first.
 	case errors.Is(err, service.ErrUserDraft):
-		return failure(codeUserDraft, "The user wrote this draft, or changed it in a mail program, so update_draft does "+
-			"not change it. Nothing was changed. Tell the user what you would change. "+noRepeat)
+		return failure(codeUserDraft, "email-mcp has no record that it saved this draft as it is now: the user wrote it or "+
+			"changed it, or an older version of email-mcp saved it. So update_draft does not change it. Nothing was "+
+			"changed. Tell the user what you would change. "+noRepeat)
+	case errors.Is(err, service.ErrDraftQueued):
+		return failure(codeDraftQueued, "This draft waits to be sent, or is being sent, and its old text would still go "+
+			"out. Nothing was changed. To change it, cancel the send with cancel_send first. "+noRepeat)
+	case errors.Is(err, service.ErrNoBody):
+		return failure(codeNoBody, "Give body or html_body: the new version replaces the whole draft, so its text would "+
+			"be gone. Nothing was changed. Read the draft with get_message first. "+noRepeat)
 	case errors.Is(err, service.ErrNoTrashFolder):
 		return failure(codeNoTrashFolder, "This account has no Trash folder that email-mcp can find, so the old version of "+
 			"the draft has no place to go. Nothing was changed. Tell the user. "+noRepeat)

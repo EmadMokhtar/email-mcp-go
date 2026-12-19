@@ -90,6 +90,8 @@ lists what else the mail server needs.
   - It changes only a draft that email-mcp saved, and that nobody changed since.
     It refuses a draft that you wrote, or that you edited in your mail program.
     Then make the change yourself.
+  - It also refuses a draft whose send waits in its undo window (the time before
+    a send goes out). The agent must cancel the send first.
   - A reply stays in its conversation. The attachments stay when the agent asks
     for it.
   - The agent must pass back every other part that must stay. The result lists

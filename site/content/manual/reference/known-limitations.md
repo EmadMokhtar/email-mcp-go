@@ -56,6 +56,8 @@ tool is one action that the agent can call, such as `get_message`.
   - a draft on a mail server that gives a saved draft another Message-ID (the id
     that a message has in its header). email-mcp then cannot tell that the draft
     is its own.
+- Two changes of the same draft at the same moment can leave two new versions in
+  the Drafts folder. The agent then gets an error that says so.
 - `update_draft` saves the new version first, and then moves the old version to
   the Trash. If that move does not work, you have both versions in the Drafts
   folder, and the agent gets the reference of the new one.

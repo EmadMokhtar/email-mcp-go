@@ -94,10 +94,11 @@ the person, and the agent gets `ErrUserDraft`.
 - A missing row is always the safe side. When the row cannot be written, the
   draft is saved and belongs to the person.
 
-`UpdateDraft` checks everything before it saves anything. It then saves the new
-version, and only after that it moves the old version to the Trash. So a failure
-at any point leaves at least one version. Keep this order when you change the
-function.
+`UpdateDraft` checks everything before it saves anything. It also refuses a
+draft that waits in the outbox, because the outbox would still send its own copy
+of the old text. It then saves the new version, and only after that it moves the
+old version to the Trash. So a failure at any point leaves at least one version.
+Keep this order when you change the function.
 
 ## Where each rule is enforced
 
