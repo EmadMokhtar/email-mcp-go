@@ -190,10 +190,13 @@ the swap. No tool lets the agent write or change a row.
   another person.)* An IMAP server fills an empty Reply-To of the envelope with
   the From address, so a Reply-To that equals the From address counts as none.
 - **Nothing is lost without a word.** The service compares the old draft with
-  the new version and lists what the new version does not have: Bcc addresses,
-  Reply-To, attachments, and the HTML formatting. The list is in the output
-  (`dropped`) and in the preview. *(My call: the agent can then correct itself,
-  and the user sees the loss before the approval.)*
+  the new version and lists what the new version does not have: recipients (To,
+  Cc or Bcc), the subject, Reply-To, attachments, and the HTML formatting. The
+  list is in the output (`dropped`) and in the preview. It holds fixed codes and
+  no text of the message. *(My call: the agent can then correct itself, and the
+  user sees the loss before the approval. To and Cc are in the list because
+  `create_draft` with `reply_to` fills in the recipients itself, so an agent can
+  forget to pass them back.)*
 - **HTML formatting.** The outgoing cleaner of `mime.Build` removes styles and
   images. It keeps text, headings, lists, tables and links. So a formatted
   draft of the user's always loses its fonts, its colors and the images in its
@@ -211,6 +214,9 @@ the swap. No tool lets the agent write or change a row.
   cleaner, the check of shown addresses, a new Message-ID and Date.
 - The server refuses a message without the `\Draft` flag before anything
   changes (the same check as `DiscardDraft`).
+- An account without a Trash folder that email-mcp can find is refused before
+  anything is saved. The old version would have no place to go, and each update
+  would leave a second copy.
 
 **Output:** `status` (`done`, `pending_approval` or `declined`), `ref` (the
 new version), `dropped` (see above), and `approval_link` for
@@ -364,14 +370,16 @@ first is useful alone.)*
 
 1. **The draft record and `update_draft` for drafts of the agent.** The table,
    the origin rule, `update_draft` for `agent` drafts, thread headers,
-   `keep_attachments`, `reply_to_emails`, `dropped`, the Bcc of a draft in
-   `get_message`, the tool descriptions, and the docs of these parts. In this
-   pull request,
+   `keep_attachments`, `dropped`, the Bcc of a draft in `get_message`, the tool
+   descriptions, and the docs of these parts. In this pull request,
    `update_draft` refuses a draft of the user's with a clear error, and
    `discard_draft` does not change.
 2. **Drafts of the user.** The setting, full autonomy, `ActChangeUserDraft`, the
    swap, `draft_discard`, the previews and the approvals page, the clean-up
-   job, and the docs of these parts.
+   job, `reply_to_emails`, the `dropped` codes for Reply-To and for styles and
+   images, and the docs of these parts. (A draft that email-mcp saved has no
+   Reply-To, and its HTML is already cleaned, so the first pull request does not
+   need these.)
 
 ## Left to the builder
 
