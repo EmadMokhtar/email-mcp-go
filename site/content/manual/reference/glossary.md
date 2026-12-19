@@ -31,7 +31,8 @@ alphabetical order.
 - **Checksum:** a short code that a function makes from the content of a file.
   Another content gives another code.
 - **Confirmation:** your "yes" before the agent can send mail or move mail to
-  the Trash. `discard_draft` moves a draft to the Trash without one. See
+  the Trash. `discard_draft` moves a draft to the Trash without one, and
+  `update_draft` moves the old version of a draft there without one. See
   [Confirmations](/manual/daily-use/confirmations/).
 - **cosign / Sigstore:** tools and a public service that sign files with
   short-lived certificates instead of long-lived keys.
@@ -122,8 +123,9 @@ alphabetical order.
   for a set of scopes.
 - **Tool:** one action that the agent can call, such as `search_messages`.
 - **Trash:** the folder of deleted mail. Level 5 moves mail there. Drafts are
-  the exceptions: `discard_draft` moves a draft there at level 3, and email-mcp
-  moves a saved draft there after it sends it.
+  the exceptions: `discard_draft` moves a draft there at level 3, `update_draft`
+  moves the old version of a draft there at level 3, and email-mcp moves a saved
+  draft there after it sends it.
 - **Undo window:** the time a send waits in the outbox before it goes out. It
   can be cancelled during this time, by the agent, on the Activity page, or with
   `email-mcp outbox cancel`. While email-mcp stops, the agent cannot cancel. See

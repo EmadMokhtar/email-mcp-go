@@ -28,11 +28,13 @@ Moving mail to the Trash also needs level 5 first. A level is a number from 0 to
 5 that says what the agent may do with the mail of an account. See [Permission
 levels](/manual/daily-use/permission-levels/).
 
-Two moves of a draft (a message that is saved but not sent) are outside these
+Three moves of a draft (a message that is saved but not sent) are outside these
 rules. The tool `discard_draft` moves a draft to the Trash at level 3, and it
-does not ask you. When the agent sends a saved draft, email-mcp moves that
-draft to the Trash after the mail server takes the message. **Confirm deletes**
-does not apply to either of them.
+does not ask you. The tool `update_draft` saves a new version of a draft at
+level 3, and moves the old version to the Trash. It does not ask you either,
+because it changes only a draft that email-mcp saved. When the agent sends a
+saved draft, email-mcp moves that draft to the Trash after the mail server takes
+the message. **Confirm deletes** does not apply to any of them.
 
 ## The path of a send
 

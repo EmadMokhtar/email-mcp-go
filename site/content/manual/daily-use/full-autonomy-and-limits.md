@@ -85,8 +85,8 @@ account:
   The settings page accepts a higher number, but email-mcp refuses a send to
   more than 200 recipients, whatever you set;
 - at most 500 messages moved to the Trash per day. The drafts that
-  `discard_draft` moves, and the draft that email-mcp moves after it sends a
-  saved draft, do not count;
+  `discard_draft` and `update_draft` move, and the draft that email-mcp moves
+  after it sends a saved draft, do not count;
 - an undo window of 30 seconds for a send without a confirmation (0 seconds
   after you confirmed it; you can set 0 to 300 seconds). The agent or you can
   cancel a send during this window. You cancel on the Activity page, or with
@@ -118,11 +118,11 @@ and a day count at 00:00 UTC.
 |---|---|---|
 | **Mail level** | The level of the account: what the agent may do with its mail. The list has 0 Off, 1 Read, 2 Organize, 3 Draft, 4 Send and 5 Delete (moves mail to the Trash). | 4 Send |
 | **Confirm sends** | Asks you before the agent sends a message. | On |
-| **Confirm deletes** | Asks you before the agent moves mail to the Trash. It does not apply to `discard_draft`, which moves a draft to the Trash at level 3, or to the draft that email-mcp moves to the Trash after it sends a saved draft. | On |
+| **Confirm deletes** | Asks you before the agent moves mail to the Trash. It does not apply to `discard_draft` and `update_draft`, which move a draft or its old version to the Trash at level 3, or to the draft that email-mcp moves to the Trash after it sends a saved draft. | On |
 | **Sends per hour** | The most sends in one clock hour (UTC); the count restarts at minute 00 of each hour. | 20 |
 | **Sends per day** | The most sends in one UTC day; restarts at 00:00 UTC, not a sliding 24 hours. | 200 |
 | **Recipients per message** | The most recipients (To, Cc and Bcc, hidden copies included) in one message. The page accepts a higher number, but email-mcp never sends to more than 200, whatever you set. | 50 |
-| **Messages moved to Trash per day** | The most messages that the agent moves to the Trash in one UTC day; restarts at 00:00 UTC. The draft moves of `discard_draft`, and of a send of a saved draft, do not count. | 500 |
+| **Messages moved to Trash per day** | The most messages that the agent moves to the Trash in one UTC day; restarts at 00:00 UTC. The draft moves of `discard_draft` and `update_draft`, and of a send of a saved draft, do not count. | 500 |
 | **Undo window without a confirmation, in seconds (0 to 300)** | How long a send waits before it goes out, when you did not confirm it. You and the agent can cancel it in this time. While email-mcp stops, only you can cancel. | 30 seconds |
 | **Undo window after a confirmation, in seconds (0 to 300)** | The same wait, after you confirmed the send. | 0 seconds |
 | **Ask me before a message goes to an address that this account never wrote to** | The new-recipient check. A message to an address that email-mcp never sent or queued mail to for this account (your Sent folder is not read) asks you first, also when **Confirm sends** is off. | Off |
