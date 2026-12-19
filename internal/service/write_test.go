@@ -461,6 +461,10 @@ func writeUses(svc *Service, id account.AccountID) map[string]func(ctx context.C
 		"Move":         func(ctx context.Context) error { _, err := svc.Move(ctx, id, refs, "Archive"); return err },
 		"CreateDraft":  func(ctx context.Context) error { _, err := svc.CreateDraft(ctx, id, c); return err },
 		"DiscardDraft": func(ctx context.Context) error { return svc.DiscardDraft(ctx, id, "d1") },
+		"UpdateDraft": func(ctx context.Context) error {
+			_, err := svc.UpdateDraft(ctx, id, "d1", DraftUpdate{Message: c})
+			return err
+		},
 		"Send": func(ctx context.Context) error {
 			_, _, err := svc.Send(ctx, id, &c, nil, ConfirmInBand, nil)
 			return err

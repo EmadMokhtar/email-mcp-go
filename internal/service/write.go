@@ -34,6 +34,7 @@ const (
 	toolMove         = "move_messages"
 	toolCreateDraft  = "create_draft"
 	toolDiscardDraft = "discard_draft"
+	toolUpdateDraft  = "update_draft"
 	toolSend         = "send_message"
 	toolCancelSend   = "cancel_send"
 	toolTrash        = "trash_messages"
@@ -365,8 +366,11 @@ func auditCode(err error) (audit.Outcome, string) {
 		return refused("draft_from_mismatch")
 	case errors.Is(err, ErrSendNotFound):
 		return refused("send_not_found")
-	// ErrHiddenAddress and ErrInexactDomain also match ErrInvalidRequest, so they
-	// come first.
+	// These four also match ErrInvalidRequest, so they come first.
+	case errors.Is(err, ErrUserDraft):
+		return refused("user_draft")
+	case errors.Is(err, ErrNoTrashFolder):
+		return refused("no_trash_folder")
 	case errors.Is(err, ErrHiddenAddress):
 		return refused("hidden_address")
 	case errors.Is(err, ErrInexactDomain):
