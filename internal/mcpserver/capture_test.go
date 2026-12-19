@@ -595,7 +595,7 @@ func TestOutcomeOfACode(t *testing.T) {
 // content by accident.
 var keptArguments = []string{
 	"account", "add", "all", "area", "attachment_id", "attachments", "bcc", "before", "body_format", "cc", "content_type",
-	"cursor", "draft_ref", "filename", "flagged", "folder", "forward_of", "from", "include_original_attachments", "level",
+	"cursor", "draft_ref", "filename", "flagged", "folder", "forward_of", "from", "include_original_attachments", "keep_attachments", "level",
 	"limit", "max_chars", "name", "offset", "page_token", "parent", "ref", "refs", "remove", "reply_to", "seen", "send_id",
 	"since", "subject", "tags_any", "tags_none", "text", "to", "unread", "untagged",
 }

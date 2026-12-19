@@ -78,6 +78,8 @@ const (
 	codeLimit               = "limit"
 	codeMoveToTrash         = "move_to_trash"
 	codeDraftFrom           = "draft_from_mismatch"
+	codeUserDraft           = "user_draft"
+	codeNoTrashFolder       = "no_trash_folder"
 	codeBadMessage          = "bad_message"
 	codeConflict            = "conflict"
 	codeTooLate             = "too_late"
@@ -150,6 +152,7 @@ func toolError(tool string, err error) *toolFailure {
 		reauth *service.ReauthError
 		arg    *argError
 		cert   *imapsmtp.CertificateUnknownError
+		draft  *service.DraftReplaceError
 	)
 	msgFail, isMsg := messageFailure(err)
 	switch {
@@ -174,7 +177,11 @@ func toolError(tool string, err error) *toolFailure {
 	case errors.As(err, &arg):
 		return failure(codeBadArgument, fmt.Sprintf("The argument %q is not valid. %s %s", arg.arg, arg.hint, noRepeat))
 	// A partial change can wrap the error that stopped it, so it comes before the
-	// errors below.
+	// errors below. The ref is one that email-mcp made, so the text may hold it.
+	case errors.As(err, &draft):
+		return failure(codePartial, "The new version was saved with the ref "+string(draft.NewRef)+", but the old version "+
+			"may still be in the Drafts folder. Use the new ref. Search the folder @drafts, and discard the old version "+
+			"with discard_draft if it is there. "+noRepeat)
 	case errors.Is(err, mail.ErrPartial):
 		return failure(codePartial, "The change was made in part or in full before an error stopped it, "+
 			"so the refs may have changed. Search again to see the current state. "+noRepeat)
@@ -209,8 +216,15 @@ func toolError(tool string, err error) *toolFailure {
 	// tool must give the advice for a read (body_format "none").
 	case isMsg:
 		return msgFail
-	// ErrNotADraft, ErrBodyAndHTML, ErrDraftUnreadable, ErrHiddenAddress and
-	// ErrInexactDomain match ErrInvalidRequest too, so they come first.
+	// ErrUserDraft, ErrNoTrashFolder, ErrNotADraft, ErrBodyAndHTML,
+	// ErrDraftUnreadable, ErrHiddenAddress and ErrInexactDomain match
+	// ErrInvalidRequest too, so they come first.
+	case errors.Is(err, service.ErrUserDraft):
+		return failure(codeUserDraft, "The user wrote this draft, or changed it in a mail program, so update_draft does "+
+			"not change it. Nothing was changed. Tell the user what you would change. "+noRepeat)
+	case errors.Is(err, service.ErrNoTrashFolder):
+		return failure(codeNoTrashFolder, "This account has no Trash folder that email-mcp can find, so the old version of "+
+			"the draft has no place to go. Nothing was changed. Tell the user. "+noRepeat)
 	case errors.Is(err, service.ErrHiddenAddress):
 		return failure(codeHiddenAddress, "An address in to, cc or bcc (or an address that a reply adds from the "+
 			"original message) has a character that is hidden or changes how text is shown, for example U+3164 or a "+
@@ -229,8 +243,7 @@ func toolError(tool string, err error) *toolFailure {
 		return failure(codeDraftUnreadable, "The draft cannot be read in full, so the user cannot see all of it before "+
 			"it is sent. Write a new message instead. "+noRepeat)
 	case errors.Is(err, service.ErrNotADraft):
-		return failure(codeNotADraft, "The message is not a draft, so it is not sent. "+
-			"Send a saved draft, or write a new message. "+noRepeat)
+		return notADraftFailure(tool)
 	case errors.Is(err, service.ErrInvalidRequest):
 		return failure(codeInvalidRequest, "The request is not valid. Check the arguments against the description of the tool. "+noRepeat)
 	case errors.Is(err, service.ErrSendNotFound):
@@ -315,6 +328,17 @@ func tooLargeFailure(tool string) *toolFailure {
 		`For a message, ask for body_format "none", or read the body in parts with max_chars and offset. `+noRepeat)
 }
 
+// notADraftFailure builds the text for service.ErrNotADraft, which a send of a
+// saved draft and a change of a draft both give.
+func notADraftFailure(tool string) *toolFailure {
+	if tool == toolUpdateDraft {
+		return failure(codeNotADraft, "The message is not a draft, so it was not changed. "+
+			"Search the folder @drafts for the draft. "+noRepeat)
+	}
+	return failure(codeNotADraft, "The message is not a draft, so it is not sent. "+
+		"Send a saved draft, or write a new message. "+noRepeat)
+}
+
 // moveToTrashFailure builds the text for service.ErrMoveToTrash. create_folder
 // gets it for a parent that is Trash or inside Trash, and a move for a target
 // that is Trash or inside Trash.
@@ -328,9 +352,9 @@ func moveToTrashFailure(tool string) *toolFailure {
 		"Use trash_messages, which asks the user when the account wants it. "+noRepeat)
 }
 
-// buildsMessage reports whether a tool builds a message from a Compose input.
+// buildsMessage reports whether a tool builds a message from a MessageIn input.
 func buildsMessage(tool string) bool {
-	return tool == toolSendMessage || tool == toolCreateDraft
+	return tool == toolSendMessage || tool == toolCreateDraft || tool == toolUpdateDraft
 }
 
 // messageErrors are the errors of mime.Build that mean the message cannot be
