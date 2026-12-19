@@ -2826,3 +2826,43 @@ func TestDraftFlagIsReported(t *testing.T) {
 	require.True(t, mustGet(t, b, older.Ref, mail.BodyOptions{Format: mail.BodyNone}).Draft, "the message of a draft")
 	require.False(t, mustGet(t, b, newer.Ref, mail.BodyOptions{Format: mail.BodyNone}).Draft)
 }
+
+// The Bcc of a draft is the user's own text, and update_draft needs it. The Bcc
+// of any other message stays hidden.
+func TestGetMessageReadsTheBccOfADraftOnly(t *testing.T) {
+	srv := imaptest.New(t)
+	b := newTestBackend(t, srv)
+	srv.Create("Drafts", imap.MailboxAttrDrafts)
+	raw := crlf("From: me@example.com\nTo: bob@example.com\nBcc: Carol <carol@example.com>\n" +
+		"Subject: Plan\nMessage-ID: <d1@example.com>\nContent-Type: text/plain\n\nText\n")
+	srv.Append("Drafts", raw, imap.FlagDraft)
+	srv.Append("Drafts", raw)
+	p := mustSearch(t, b, mail.Query{Folder: mail.AliasDrafts}, "")
+	require.Len(t, p.Items, 2)
+	newer, older := p.Items[0], p.Items[1]
+
+	draft := mustGet(t, b, older.Ref, mail.BodyOptions{Format: mail.BodyNone})
+	require.True(t, draft.Draft)
+	require.Equal(t, []mail.Address{{Name: "Carol", Email: "carol@example.com"}}, draft.Bcc)
+
+	other := mustGet(t, b, newer.Ref, mail.BodyOptions{Format: mail.BodyNone})
+	require.False(t, other.Draft)
+	require.Empty(t, other.Bcc)
+}
+
+// update_draft says when the new version loses the formatting of the old one. So
+// it must know that there is an HTML version without reading the body.
+func TestGetMessageReportsAnHTMLVersion(t *testing.T) {
+	srv := imaptest.New(t)
+	b := newTestBackend(t, srv)
+	refs := appendRefs(t, srv, b, "INBOX",
+		multiMail("alternative",
+			partText("plain", "utf-8", "", "hello"), partText("html", "utf-8", "", "<p>hello</p>")),
+		plainMail("plain", "hello"))
+	both, plain := refs[0], refs[1]
+
+	for _, format := range []mail.BodyFormat{mail.BodyNone, mail.BodyText, mail.BodyHTML} {
+		require.True(t, mustGet(t, b, both, mail.BodyOptions{Format: format}).HasHTML)
+		require.False(t, mustGet(t, b, plain, mail.BodyOptions{Format: format}).HasHTML)
+	}
+}
