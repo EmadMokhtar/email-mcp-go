@@ -111,7 +111,7 @@ To add a migration:
 | Accounts | `accounts`, `account_secrets` | Settings, levels and limits, and the sealed password |
 | Pending actions | `pending_actions` | The sends and the Trash moves that wait for the person: the payload (the exact request) and the preview (what the person sees) |
 | Outbox | `outbox` | The messages that wait to go out |
-| Draft record | `drafts` | Which drafts email-mcp saved: the ref, the Message-ID and who wrote the text. It holds no text of a draft. A row goes when its draft is replaced, discarded or sent. See [Who wrote a draft](/tech/inside-the-server/permissions/#who-wrote-a-draft) |
+| Draft record | `drafts` | Which drafts email-mcp saved: the ref, the Message-ID and who wrote the text. It holds no text of a draft. A row goes when its draft is discarded or sent. When `update_draft` replaces the draft, the row stays with a mark, so that a send that runs at the same time cannot use the old text. See [Who wrote a draft](/tech/inside-the-server/permissions/#who-wrote-a-draft) |
 | Audit | `audit_log` | The activity log |
 | Counters | `rate_counters`, `known_recipients` | The counts of the limits, and the hashes of known recipients |
 | Tokens and sessions | `api_tokens`, `web_setup_tokens`, `web_sessions` | The hashes of access tokens (the secrets that programs send to the local HTTP, HyperText Transfer Protocol, server), setup tokens (the one-time sign-in links of the web portal, the local web site of the person) and session ids (the sign-ins of browsers) |

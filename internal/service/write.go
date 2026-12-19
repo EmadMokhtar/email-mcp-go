@@ -366,11 +366,13 @@ func auditCode(err error) (audit.Outcome, string) {
 		return refused("draft_from_mismatch")
 	case errors.Is(err, ErrSendNotFound):
 		return refused("send_not_found")
-	// These five also match ErrInvalidRequest, so they come first.
+	// These six also match ErrInvalidRequest, so they come first.
 	case errors.Is(err, ErrUserDraft):
 		return refused("user_draft")
 	case errors.Is(err, ErrDraftQueued):
 		return refused("draft_queued")
+	case errors.Is(err, ErrDraftReplaced):
+		return refused("draft_replaced")
 	case errors.Is(err, ErrNoTrashFolder):
 		return refused("no_trash_folder")
 	case errors.Is(err, ErrHiddenAddress):

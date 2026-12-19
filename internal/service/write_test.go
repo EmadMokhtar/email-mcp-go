@@ -109,6 +109,9 @@ type recBackend struct {
 	raws         map[mail.Ref][]byte
 	rawMax       int64
 	errs         map[string]error // the error of a method, by name
+	// onListFolders, onSave and onDiscard run at the start of their method, when
+	// a test set them. They show what can happen at that moment.
+	onListFolders, onSave, onDiscard func()
 	// attachments are the attachments that GetAttachment returns, by id.
 	attachments map[string]*mail.Attachment
 
@@ -165,6 +168,9 @@ func (b *recBackend) setErr(method string, err error) {
 }
 
 func (b *recBackend) ListFolders(context.Context) ([]mail.Folder, error) {
+	if b.onListFolders != nil {
+		b.onListFolders()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return slices.Clone(b.folders), b.errs["ListFolders"]
@@ -253,17 +259,28 @@ func (b *recBackend) Trash(_ context.Context, refs []mail.Ref) error {
 	return b.errs["Trash"]
 }
 
-func (b *recBackend) SaveDraft(_ context.Context, msg *mail.RawMessage) (mail.Ref, error) {
+// SaveDraft stores the message also when ctx has ended, as a server does that got
+// the whole message. The caller then gets the error of ctx.
+func (b *recBackend) SaveDraft(ctx context.Context, msg *mail.RawMessage) (mail.Ref, error) {
+	if b.onSave != nil {
+		b.onSave()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.saved = append(b.saved, msg)
-	if err := b.errs["SaveDraft"]; err != nil {
+	if err := errors.Join(b.errs["SaveDraft"], ctx.Err()); err != nil {
 		return "", err
 	}
 	return mail.Ref(fmt.Sprintf("draft-%d", len(b.saved))), nil
 }
 
-func (b *recBackend) DiscardDraft(_ context.Context, ref mail.Ref) error {
+func (b *recBackend) DiscardDraft(ctx context.Context, ref mail.Ref) error {
+	if b.onDiscard != nil {
+		b.onDiscard()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.discarded = append(b.discarded, ref)

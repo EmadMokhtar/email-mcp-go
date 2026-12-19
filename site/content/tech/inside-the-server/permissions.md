@@ -94,11 +94,22 @@ the person, and the agent gets `ErrUserDraft`.
 - A missing row is always the safe side. When the row cannot be written, the
   draft is saved and belongs to the person.
 
-`UpdateDraft` checks everything before it saves anything. It also refuses a
-draft that waits in the outbox, because the outbox would still send its own copy
-of the old text. It then saves the new version, and only after that it moves the
-old version to the Trash. So a failure at any point leaves at least one version.
-Keep this order when you change the function.
+`UpdateDraft` checks everything before it saves anything. The swap is in
+`swapDraft`, in this order:
+
+1. `MarkDraftReplaced` marks the row of the old version as replaced. It refuses
+   a draft that waits in the outbox, because the outbox would still send its own
+   copy of the old text. From then on, the outbox takes no message that was made
+   from the old version (`ErrDraftReplaced`). The check and the mark are one SQL
+   statement, and so are the check and the insert in the outbox. So when an
+   update and a send of the same draft run at the same time, only one goes on.
+2. The new version is saved. When that fails, the mark is taken away.
+3. Only then the old version moves to the Trash. So a failure at any point
+   leaves at least one version.
+
+The swap goes on when the caller cancels the call, for at most `swapTimeout`.
+Without this, a cancel after step 2 would leave two versions. Keep this order
+when you change the function.
 
 ## Where each rule is enforced
 

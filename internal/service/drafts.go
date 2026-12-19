@@ -15,6 +15,7 @@ import (
 	netmail "net/mail"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/EmadMokhtar/email-mcp-go/internal/domain/account"
 	"github.com/EmadMokhtar/email-mcp-go/internal/domain/mail"
@@ -50,15 +51,27 @@ type DraftUpdateResult struct {
 }
 
 // The codes of DraftUpdateResult.Dropped. An address that moved to another field
-// is not dropped.
+// is not dropped. DroppedText means that the end of the old text is gone (see
+// losesTheEnd).
 const (
 	DroppedTo          = "to"
 	DroppedCc          = "cc"
 	DroppedBcc         = "bcc"
 	DroppedSubject     = "subject"
+	DroppedText        = "text"
 	DroppedAttachments = "attachments"
 	DroppedFormatting  = "formatting"
 )
+
+// swapTimeout is the time that UpdateDraft has to save the new version and to move
+// the old one to Trash. The swap goes on when the caller cancels the call. The mail
+// backend has its own, shorter limit for each of the two.
+const swapTimeout = 2 * time.Minute
+
+// minLostChars is the number of characters at the end of a text that losesTheEnd
+// compares, and the least that a new text must be shorter. A name in the place of
+// a placeholder changes less.
+const minLostChars = 100
 
 var (
 	// ErrUserDraft means that the user wrote the draft, or changed it in a mail
@@ -79,6 +92,11 @@ var (
 	// The outbox has its own copy of the old text, and that copy would still go
 	// out. It matches ErrInvalidRequest.
 	ErrDraftQueued = fmt.Errorf("%w: the draft waits in the outbox to be sent", ErrInvalidRequest)
+
+	// ErrDraftReplaced means that UpdateDraft has replaced the draft that Send was
+	// asked to send, so the old text does not go out. It matches
+	// ErrInvalidRequest.
+	ErrDraftReplaced = fmt.Errorf("%w: the draft was replaced by a new version", ErrInvalidRequest)
 )
 
 // DraftReplaceError means that the new version of a draft was saved, and that the
@@ -154,13 +172,17 @@ func (s *Service) DiscardDraft(ctx context.Context, id account.AccountID, ref ma
 // The order is what keeps the draft of the user safe:
 //  1. The permission, before the mailbox is read.
 //  2. The checks: the new version has a body, the message is a draft, the agent
-//     wrote it (see checkAgentDraft), it does not wait in the outbox, and the
-//     account has a Trash folder. Without one, each update would leave a second
-//     copy.
-//  3. The new version is built and saved.
-//  4. Only then the old version goes to Trash. So a failure at any point leaves
-//     at least one version. When this last step fails, the error is a
+//     wrote it (see checkAgentDraft), and the account has a Trash folder. Without
+//     one, each update would leave a second copy.
+//  3. The new version is built.
+//  4. The swap (see swapDraft). The draft must not wait in the outbox, and from
+//     then on no send can put it there. Then the new version is saved, and only
+//     then the old version goes to Trash. So a failure at any point leaves at
+//     least one version. When this last step fails, the error is a
 //     *DraftReplaceError with the new ref.
+//
+// The swap goes on when ctx ends. The mail server may have the new version by
+// then, and a stop in the middle would leave two versions.
 func (s *Service) UpdateDraft(ctx context.Context, id account.AccountID, ref mail.Ref, u DraftUpdate) (*DraftUpdateResult, error) {
 	acc, b, err := s.begin(ctx, id, policy.ActDraft, toolUpdateDraft)
 	if err != nil {
@@ -174,7 +196,7 @@ func (s *Service) UpdateDraft(ctx context.Context, id account.AccountID, ref mai
 	return res, nil
 }
 
-// replaceDraft does the steps 2 to 4 of UpdateDraft.
+// replaceDraft does steps 2 to 4 of UpdateDraft.
 func (s *Service) replaceDraft(ctx context.Context, acc access, b mail.Backend, ref mail.Ref, u DraftUpdate) (*DraftUpdateResult, error) {
 	switch {
 	case u.Message.ReplyTo != nil || u.Message.ForwardOf != nil:
@@ -198,13 +220,6 @@ func (s *Service) replaceDraft(ctx context.Context, acc access, b mail.Backend, 
 	if err := s.checkAgentDraft(ctx, acc, ref, old); err != nil {
 		return nil, err
 	}
-	queued, err := s.d.Store.DraftWaitsInOutbox(ctx, acc.Principal.Tenant, acc.Account.ID, string(ref))
-	if err != nil {
-		return nil, err
-	}
-	if queued {
-		return nil, ErrDraftQueued
-	}
 	folders, err := b.ListFolders(ctx)
 	if err != nil {
 		return nil, err
@@ -213,20 +228,77 @@ func (s *Service) replaceDraft(ctx context.Context, acc access, b mail.Backend, 
 		return nil, ErrNoTrashFolder
 	}
 
+	oldText, err := draftText(ctx, b, ref)
+	if err != nil {
+		return nil, err
+	}
 	msg, err := s.buildNewVersion(ctx, b, acc.Account, ref, old, u)
 	if err != nil {
 		return nil, err
 	}
+	newRef, err := s.swapDraft(ctx, acc, b, ref, msg)
+	if err != nil {
+		return nil, err
+	}
+	return &DraftUpdateResult{Status: DraftDone, Ref: newRef, Dropped: droppedParts(old, oldText, msg, u)}, nil
+}
+
+// swapDraft saves the new version msg of the draft ref, moves the old version to
+// Trash, and returns the ref of the new one. When ctx has ended already, it
+// changes nothing. After that it does not stop when ctx ends.
+//
+// It marks the old version as replaced before the save. The mark fails with
+// ErrDraftQueued when the draft waits in the outbox, and with the mark the outbox
+// takes no message that was made from the draft. So the old text cannot go out
+// next to the new version, also when a send runs at the same time. The record with
+// the mark stays after the swap, for a send that read the old version before it.
+func (s *Service) swapDraft(ctx context.Context, acc access, b mail.Backend, ref mail.Ref, msg *mail.RawMessage) (mail.Ref, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), swapTimeout)
+	defer cancel()
+
+	err := s.d.Store.MarkDraftReplaced(ctx, acc.Principal.Tenant, acc.Account.ID, string(ref))
+	switch {
+	case errors.Is(err, store.ErrDraftQueued):
+		return "", ErrDraftQueued
+	case errors.Is(err, store.ErrNotFound):
+		// The draft was sent or discarded after checkAgentDraft.
+		return "", mail.ErrNotFound
+	case err != nil:
+		return "", err
+	}
 	newRef, err := b.SaveDraft(ctx, msg)
 	if err != nil {
-		return nil, agentError(err)
+		// After a partial save, the server has the new version, so the mark stays.
+		if !errors.Is(err, mail.ErrPartial) {
+			s.keepDraft(ctx, acc, ref)
+		}
+		return "", agentError(err)
 	}
 	s.recordDraft(ctx, acc, newRef, msg, store.DraftOriginAgent)
 	if err := b.DiscardDraft(ctx, ref); err != nil {
-		return nil, &DraftReplaceError{NewRef: newRef, Err: err}
+		return "", &DraftReplaceError{NewRef: newRef, Err: err}
 	}
-	s.forgetDraft(ctx, acc, ref)
-	return &DraftUpdateResult{Status: DraftDone, Ref: newRef, Dropped: droppedParts(old, msg, u)}, nil
+	return newRef, nil
+}
+
+// draftText returns the whole text of a draft, as get_message shows it. It reads
+// pages of maxForwardChars, the longest page of the mail backend.
+func draftText(ctx context.Context, b mail.Backend, ref mail.Ref) (string, error) {
+	var text strings.Builder
+	for offset := 0; ; {
+		m, err := b.GetMessage(ctx, ref, mail.BodyOptions{Format: mail.BodyText, MaxChars: maxForwardChars, Offset: offset})
+		if err != nil {
+			return "", err
+		}
+		text.WriteString(m.Text)
+		if !m.Truncated || m.NextOffset <= offset {
+			return text.String(), nil
+		}
+		offset = m.NextOffset
+	}
 }
 
 // checkAgentDraft returns ErrUserDraft unless the agent wrote the draft: its ref
@@ -277,9 +349,22 @@ func (s *Service) buildNewVersion(ctx context.Context, b mail.Backend, a *accoun
 	return msg, nil
 }
 
+// losesTheEnd reports whether the end of the old text is gone: the new text is
+// shorter, and it does not have the last characters of the old one. This is what
+// is left when an agent reads only the first page of a long draft and passes that
+// back. The kind and the amount of white space do not count.
+func losesTheEnd(old, updated string) bool {
+	oneSpace := func(s string) []rune { return []rune(strings.Join(strings.Fields(s), " ")) }
+	was, is := oneSpace(old), oneSpace(updated)
+	if len(was)-len(is) < minLostChars {
+		return false
+	}
+	return !strings.Contains(string(is), string(was[len(was)-minLostChars:]))
+}
+
 // droppedParts returns the codes of what old has and the new version msg, built
-// from u, does not.
-func droppedParts(old *mail.Message, msg *mail.RawMessage, u DraftUpdate) []string {
+// from u, does not. oldText is the text of old.
+func droppedParts(old *mail.Message, oldText string, msg *mail.RawMessage, u DraftUpdate) []string {
 	lost := func(list []mail.Address) bool {
 		return slices.ContainsFunc(list, func(a mail.Address) bool {
 			return !slices.ContainsFunc(msg.Recipients, func(r string) bool { return strings.EqualFold(r, a.Email) })
@@ -297,6 +382,7 @@ func droppedParts(old *mail.Message, msg *mail.RawMessage, u DraftUpdate) []stri
 		{DroppedCc, lost(old.Cc)},
 		{DroppedBcc, lost(old.Bcc)},
 		{DroppedSubject, old.Subject != "" && u.Message.Subject == ""},
+		{DroppedText, losesTheEnd(oldText, composedContent(msg.Data, nil).body)},
 		{DroppedAttachments, !u.KeepAttachments && slices.ContainsFunc(old.Attachments, lostFile)},
 		{DroppedFormatting, old.HasHTML && u.Message.HTMLBody == ""},
 	} {
@@ -341,6 +427,18 @@ func (s *Service) forgetDraft(ctx context.Context, acc access, ref mail.Ref) {
 	if err := s.d.Store.DeleteDraft(wctx, acc.Principal.Tenant, acc.Account.ID, string(ref)); err != nil {
 		s.d.Logger.Warn("service: the record of a draft that is gone was not deleted",
 			"code", "draft_forget_failed", "error_types", errtype.Chain(err))
+	}
+}
+
+// keepDraft takes the mark away that the draft is replaced, after an update that
+// saved no new version. It runs also when ctx has ended. A failure is logged with a
+// fixed code. The draft can then not be sent by its ref, and a new update helps.
+func (s *Service) keepDraft(ctx context.Context, acc access, ref mail.Ref) {
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
+	defer cancel()
+	if err := s.d.Store.UnmarkDraftReplaced(wctx, acc.Principal.Tenant, acc.Account.ID, string(ref)); err != nil {
+		s.d.Logger.Warn("service: a draft that was not replaced is still marked as replaced",
+			"code", "draft_unmark_failed", "error_types", errtype.Chain(err))
 	}
 }
 

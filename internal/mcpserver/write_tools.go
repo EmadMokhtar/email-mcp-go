@@ -185,7 +185,7 @@ type UpdateDraftOut struct {
 	Status string `json:"status" jsonschema:"done"`
 	Ref    string `json:"ref" jsonschema:"Ref of the new version. The old ref no longer works."`
 	// Dropped holds fixed codes of the service, and no text of the message.
-	Dropped []string `json:"dropped" jsonschema:"What the old version had and the new version does not: to, cc, bcc, subject, attachments, formatting. If you did not mean to remove it, call update_draft again with the new ref and every field."`
+	Dropped []string `json:"dropped" jsonschema:"What the old version had and the new version does not: to, cc, bcc, subject, text (the end of the old body is gone), attachments, formatting. If you did not mean to remove it, call update_draft again with the new ref and every field. The old version is in Trash, so search the folder @trash to read it again."`
 }
 
 // DiscardOut is the result of discard_draft.
@@ -290,7 +290,9 @@ func registerWriteTools(srv *mcp.Server, d *deps) {
 		Name: toolUpdateDraft,
 		Description: "Replace a saved draft with a new version, and move the old version to Trash. Returns the new ref. " +
 			"Use it to change a draft, for example to fill in placeholders. " +
-			"It replaces the whole draft: read it with get_message first, and pass back everything that must stay (bcc_emails as bcc). " +
+			"It replaces the whole draft: read it with get_message first, and pass back everything that must stay (bcc_emails as bcc, " +
+			"and each address of invalid_addresses in its field). While truncated is true, read on with next_offset: " +
+			"a body that you pass back in part loses the rest. " +
 			"For a formatted draft, read it with body_format html and give html_body. A reply stays in its thread. " +
 			"Only a draft that email-mcp saved: a draft that the user wrote, or changed in a mail program, is refused. Needs Mail 3 (draft).",
 		Annotations: writeHints(false, false, false),

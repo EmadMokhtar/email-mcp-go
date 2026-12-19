@@ -175,7 +175,8 @@ So for a recipient with any character outside printable ASCII:
 - The agent cannot type an address that has such characters before the `@`,
   because that part has no ASCII form to compare. A reply or a reply to all that
   reaches such an address still works, and it always asks you. So does a draft
-  that you wrote yourself.
+  that you wrote yourself. When the agent changes a draft of such a reply, it
+  can keep the address.
 - A domain with no exact ASCII form is refused, so the form that you see is the
   form of the domain that the message goes to. This covers a domain that would
   change when it is encoded, such as one with full-width or capital letters. One

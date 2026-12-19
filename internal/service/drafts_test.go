@@ -1,8 +1,10 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -119,6 +121,7 @@ func (e *writeEnv) agentDraft(a *account.Account, c mail.Compose, change ...func
 		Summary:   mail.Summary{Ref: ref, Draft: true, Subject: c.Subject},
 		MessageID: rawMessageID(e.backend.saved[len(e.backend.saved)-1].Data),
 		HasHTML:   c.HTMLBody != "",
+		Text:      c.Body,
 	}
 	for _, v := range c.To {
 		m.To = append(m.To, mail.Address{Email: v})
@@ -147,6 +150,14 @@ func (e *writeEnv) requireOrigin(a *account.Account, ref mail.Ref, origin store.
 	}
 	require.NoError(e.t, err)
 	require.Equal(e.t, origin, row.Origin)
+}
+
+// requireReplaced checks the mark that stops a send of the old text.
+func (e *writeEnv) requireReplaced(a *account.Account, ref mail.Ref, want bool) {
+	e.t.Helper()
+	row, err := e.f.store.GetDraft(e.ctx(), e.f.tenant, a.ID, string(ref))
+	require.NoError(e.t, err)
+	require.Equal(e.t, want, row.Replaced)
 }
 
 // withAttachment makes the backend return one attachment of the given size, and
@@ -185,6 +196,118 @@ func TestUpdateDraftWorksAfterTheSendIsCancelled(t *testing.T) {
 	require.Equal(t, mail.Ref("draft-2"), res.Ref)
 }
 
+// A send can reach the outbox while the update runs. The old text then goes out,
+// so the update must not go on.
+func TestUpdateDraftSeesASendThatStartsDuringTheUpdate(t *testing.T) {
+	env := newWriteEnv(t)
+	a := env.account(level(account.MailSend))
+	ref := env.agentDraft(a, mail.Compose{Subject: "Plan", Body: "Old"})
+	// The check of the folders is one of the last steps before the save.
+	env.backend.onListFolders = func() { env.queueDraft(a, ref) }
+
+	_, err := env.svc.UpdateDraft(env.ctx(), a.ID, ref, DraftUpdate{Message: mail.Compose{Subject: "Plan", Body: "New"}})
+
+	require.ErrorIs(t, err, ErrDraftQueued)
+	require.Len(t, env.backend.saved, 1, "nothing was saved")
+	require.Empty(t, env.backend.discarded, "the old draft stays")
+}
+
+// The other order: the send read the old text before the update, and it reaches
+// the outbox after the update has started to replace the draft.
+func TestAReplacedDraftCannotReachTheOutbox(t *testing.T) {
+	for _, moment := range []string{"save", "discard", "after"} {
+		t.Run(moment, func(t *testing.T) {
+			env := newWriteEnv(t)
+			a := env.account(level(account.MailSend))
+			ref := env.agentDraft(a, mail.Compose{Subject: "Plan", Body: "Old"})
+			var sendErr error
+			send := func() {
+				msg := &mail.RawMessage{From: "me@example.com", Recipients: []string{"bob@example.com"}, Data: []byte("Subject: Plan\r\n\r\nOld")}
+				_, sendErr = env.outbox.Enqueue(env.ctx(), env.f.tenant, a.ID, msg, time.Minute, ref)
+			}
+			switch moment {
+			case "save":
+				env.backend.onSave = send
+			case "discard":
+				env.backend.onDiscard = send
+			}
+
+			_, err := env.svc.UpdateDraft(env.ctx(), a.ID, ref, DraftUpdate{Message: mail.Compose{Subject: "Plan", Body: "New"}})
+			if moment == "after" {
+				send()
+			}
+
+			require.NoError(t, err)
+			require.ErrorIs(t, sendErr, store.ErrDraftReplaced)
+			items, err := env.outbox.ListQueued(env.ctx(), env.f.tenant, 10)
+			require.NoError(t, err)
+			require.Empty(t, items)
+		})
+	}
+}
+
+// The old version can still be in the Drafts folder, when its move to Trash did
+// not work. The user is not asked about a send that cannot go out.
+func TestSendRefusesAReplacedDraft(t *testing.T) {
+	env := newWriteEnv(t)
+	a := env.account(level(account.MailSend))
+	ref := env.agentDraft(a, mail.Compose{To: []string{"bob@example.com"}, Subject: "Plan", Body: "Old"})
+	env.backend.raws[ref] = env.backend.saved[0].Data
+	env.backend.setErr("DiscardDraft", errors.New("no"))
+	_, err := env.svc.UpdateDraft(env.ctx(), a.ID, ref, DraftUpdate{Message: mail.Compose{Subject: "Plan", Body: "New"}})
+	require.ErrorIs(t, err, mail.ErrPartial)
+
+	res, ask, err := env.svc.Send(env.ctx(), a.ID, nil, &ref, ConfirmInBand, nil)
+
+	require.ErrorIs(t, err, ErrDraftReplaced)
+	require.Nil(t, res)
+	require.Nil(t, ask, "the user is not asked")
+	requireEntry(t, env.lastEntry(), "send_message", audit.OutcomeRefused, "draft_replaced")
+}
+
+// The client can cancel the call at any moment. The mail server may have the new
+// version by then, so the update goes on to the end, and one version is left.
+func TestUpdateDraftFinishesAfterACancel(t *testing.T) {
+	for _, moment := range []string{"save", "discard"} {
+		t.Run(moment, func(t *testing.T) {
+			env := newWriteEnv(t)
+			a := env.account(level(account.MailDraft))
+			ref := env.agentDraft(a, mail.Compose{Subject: "Plan", Body: "Old"})
+			ctx, cancel := context.WithCancel(env.ctx())
+			defer cancel()
+			if moment == "save" {
+				env.backend.onSave = cancel
+			} else {
+				env.backend.onDiscard = cancel
+			}
+
+			res, err := env.svc.UpdateDraft(ctx, a.ID, ref, DraftUpdate{Message: mail.Compose{Subject: "Plan", Body: "New"}})
+
+			require.NoError(t, err)
+			require.Equal(t, mail.Ref("draft-2"), res.Ref)
+			require.Equal(t, []mail.Ref{ref}, env.backend.discarded)
+			env.requireOrigin(a, "draft-2", store.DraftOriginAgent)
+			requireEntry(t, env.lastEntry(), "update_draft", audit.OutcomeOK, "no_confirmation")
+		})
+	}
+}
+
+// A call that is cancelled before the swap changes nothing.
+func TestUpdateDraftStopsBeforeTheSwap(t *testing.T) {
+	env := newWriteEnv(t)
+	a := env.account(level(account.MailDraft))
+	ref := env.agentDraft(a, mail.Compose{Subject: "Plan", Body: "Old"})
+	ctx, cancel := context.WithCancel(env.ctx())
+	defer cancel()
+	env.backend.onListFolders = cancel
+
+	_, err := env.svc.UpdateDraft(ctx, a.ID, ref, DraftUpdate{Message: mail.Compose{Subject: "Plan", Body: "New"}})
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.Len(t, env.backend.saved, 1, "nothing was saved")
+	env.requireReplaced(a, ref, false)
+}
+
 func TestUpdateDraftReplacesTheDraft(t *testing.T) {
 	env := newWriteEnv(t)
 	a := env.account(level(account.MailDraft))
@@ -203,7 +326,7 @@ func TestUpdateDraftReplacesTheDraft(t *testing.T) {
 	require.Equal(t, "me@example.com", env.backend.saved[1].From)
 	require.Equal(t, []mail.Ref{old}, env.backend.discarded)
 	requireEntry(t, env.lastEntry(), "update_draft", audit.OutcomeOK, "no_confirmation")
-	env.requireOrigin(a, old, "")
+	env.requireReplaced(a, old, true)
 	env.requireOrigin(a, "draft-2", store.DraftOriginAgent)
 }
 
@@ -318,6 +441,7 @@ func TestUpdateDraftRefusals(t *testing.T) {
 // A field that the agent forgets is gone, so the result says which one.
 func TestUpdateDraftSaysWhatWasDropped(t *testing.T) {
 	bob, carol := []string{"bob@example.com"}, []string{"carol@example.com"}
+	long := "Hi [NAME],\n\n" + strings.Repeat("One more line of the plan.\n", 20) + "\nThe last line has the date and the place, and it is the one that the reader needs most of all.\n"
 	file := []mail.OutgoingAttachment{{Filename: "plan.pdf", ContentType: "application/pdf", Data: []byte("new")}}
 	for _, tc := range []struct {
 		name       string
@@ -344,6 +468,16 @@ func TestUpdateDraftSaysWhatWasDropped(t *testing.T) {
 			DraftUpdate{Message: mail.Compose{To: bob, Subject: "Plan", Body: "y", Attachments: file}}, []string{}},
 		{"the attachment is kept", mail.Compose{To: bob, Subject: "Plan", Body: "x"}, true,
 			DraftUpdate{Message: mail.Compose{To: bob, Subject: "Plan", Body: "y"}, KeepAttachments: true}, []string{}},
+		{"the end of the text", mail.Compose{To: bob, Subject: "Plan", Body: long}, false,
+			DraftUpdate{Message: mail.Compose{To: bob, Subject: "Plan", Body: "Hi Bob" + long[10:200]}}, []string{"text"}},
+		{"a placeholder in a long text", mail.Compose{To: bob, Subject: "Plan", Body: long}, false,
+			DraftUpdate{Message: mail.Compose{To: bob, Subject: "Plan", Body: "Hi Bob" + long[10:]}}, []string{}},
+		{"a shorter text with the same end and other line breaks", mail.Compose{To: bob, Subject: "Plan", Body: long}, false,
+			DraftUpdate{Message: mail.Compose{To: bob, Subject: "Plan", Body: "Hi Bob,\r\n\r\n" + strings.ReplaceAll(long[200:], " ", "\r\n")}}, []string{}},
+		{"a longer text", mail.Compose{To: bob, Subject: "Plan", Body: long}, false,
+			DraftUpdate{Message: mail.Compose{To: bob, Subject: "Plan", Body: strings.Repeat("Another plan. ", 100)}}, []string{}},
+		{"the end of the text, now with formatting", mail.Compose{To: bob, Subject: "Plan", Body: long}, false,
+			DraftUpdate{Message: mail.Compose{To: bob, Subject: "Plan", HTMLBody: "<p>Hi Bob</p>"}}, []string{"text"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newWriteEnv(t)
@@ -376,6 +510,22 @@ func TestUpdateDraftKeepsTheOldDraftWhenTheSaveFails(t *testing.T) {
 	require.Error(t, err)
 	require.Empty(t, env.backend.discarded)
 	env.requireOrigin(a, ref, store.DraftOriginAgent)
+	env.requireReplaced(a, ref, false)
+}
+
+// The server can have the new version when the save gives an error. The old text
+// must then not go out next to it.
+func TestUpdateDraftKeepsTheMarkWhenTheSaveIsPartial(t *testing.T) {
+	env := newWriteEnv(t)
+	a := env.account(level(account.MailDraft))
+	ref := env.agentDraft(a, mail.Compose{Subject: "Plan", Body: "Old"})
+	env.backend.setErr("SaveDraft", mail.ErrPartial)
+
+	_, err := env.svc.UpdateDraft(env.ctx(), a.ID, ref, DraftUpdate{Message: mail.Compose{Subject: "Plan", Body: "New"}})
+
+	require.ErrorIs(t, err, mail.ErrPartial)
+	require.Empty(t, env.backend.discarded)
+	env.requireReplaced(a, ref, true)
 }
 
 // The new version is saved, so the agent must not save it again. It gets the new
@@ -396,6 +546,7 @@ func TestUpdateDraftGivesTheNewRefWhenTheOldDraftStays(t *testing.T) {
 	require.Equal(t, mail.Ref("draft-2"), replace.NewRef)
 	require.NotContains(t, err.Error(), "draft-2", "the text can reach a log, so it has no ref")
 	env.requireOrigin(a, ref, store.DraftOriginAgent)
+	env.requireReplaced(a, ref, true)
 	env.requireOrigin(a, "draft-2", store.DraftOriginAgent)
 	requireEntry(t, env.lastEntry(), "update_draft", audit.OutcomeError, "partial")
 }

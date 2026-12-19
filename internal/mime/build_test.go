@@ -1329,6 +1329,27 @@ func TestBuildLeavesOutAHostileThreadOfTheReplacedDraft(t *testing.T) {
 	require.NotContains(t, string(raw.Data), "evil@x")
 }
 
+// A reply can put such an address in a draft, so a new version of the draft may
+// keep it. Any other address of this kind is still refused.
+func TestBuildKeepsANonASCIIAddressOfTheReplacedDraft(t *testing.T) {
+	const known, other = "\u0430na@x.example", "\u0431ob@x.example" // Cyrillic letters
+	old := replacedDraft()
+	old.To, old.Cc, old.Bcc = []mail.Address{{Email: known}}, nil, nil
+	bc := newContext()
+	bc.ForDraft, bc.Replaces = true, old
+
+	raw := mustBuild(t, mail.Compose{Cc: []string{"Ana <" + known + ">"}, Body: "x"}, bc)
+	require.Equal(t, []string{known}, raw.Recipients, "also in another field")
+
+	_, err := Build(mail.Compose{To: []string{known, other}, Body: "x"}, bc)
+	require.ErrorIs(t, err, ErrNonASCIILocalPart, "an address that the draft does not have")
+	_, err = Build(mail.Compose{To: []string{strings.ToUpper(known)}, Body: "x"}, bc)
+	require.ErrorIs(t, err, ErrNonASCIILocalPart, "the case of such letters is not compared")
+	bc.Replaces = nil
+	_, err = Build(mail.Compose{To: []string{known}, Body: "x"}, bc)
+	require.ErrorIs(t, err, ErrNonASCIILocalPart, "a message that replaces nothing")
+}
+
 func TestBuildKeepsTheAttachmentsOfTheReplacedDraft(t *testing.T) {
 	kept := []mail.Attachment{{
 		AttachmentInfo: mail.AttachmentInfo{Filename: "plan.pdf", ContentType: "application/pdf"}, Data: []byte("old"),

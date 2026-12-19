@@ -138,7 +138,8 @@ func TestDraftToolsPointToUpdateDraft(t *testing.T) {
 	}
 	require.Contains(t, about[toolCreateDraft], "To change a saved draft, use update_draft, not a new create_draft.")
 	// A field that the agent does not pass back is gone.
-	for _, hint := range []string{"read it with get_message first", "bcc_emails as bcc", "body_format html", "a draft that the user wrote"} {
+	for _, hint := range []string{"read it with get_message first", "bcc_emails as bcc", "body_format html", "a draft that the user wrote",
+		"While truncated is true, read on with next_offset", "invalid_addresses"} {
 		require.Contains(t, about[toolUpdateDraft], hint)
 	}
 }
@@ -1182,6 +1183,100 @@ func TestUpdateDraftTool(t *testing.T) {
 	})
 }
 
+// draftEnv returns an account that may write drafts, on a real mail server for
+// tests.
+func draftEnv(t *testing.T) (*env, *imaptest.Server, string) {
+	t.Helper()
+	imapSrv := imaptest.New(t)
+	imapSrv.Create("Drafts", imap.MailboxAttrDrafts)
+	imapSrv.Create("Trash", imap.MailboxAttrTrash)
+	e := newEnv(t, envOptions{})
+	a := e.mailAccount(imapSrv, smtptest.New(t), func(a *account.Account) { a.Levels[account.AreaMail] = account.MailDraft })
+	return e, imapSrv, string(a.ID)
+}
+
+// okIn calls a tool that must work, and returns its structured result.
+func okIn(t *testing.T, e *env, tool string, args map[string]any) map[string]any {
+	t.Helper()
+	res := callIn(t, e, tool, args)
+	require.False(t, res.IsError, textOf(t, res))
+	return structured(t, res)
+}
+
+// An agent that reads only the first page of a long draft loses the rest. The
+// result must say so, also when the draft has more than the longest page.
+func TestUpdateDraftToolSaysThatTheEndOfTheTextIsGone(t *testing.T) {
+	for _, chars := range []int{66_000, 130_000} {
+		t.Run(fmt.Sprint(chars), func(t *testing.T) {
+			e, _, id := draftEnv(t)
+			var body strings.Builder
+			for i := 0; body.Len() < chars; i++ {
+				fmt.Fprintf(&body, "Line %d of the plan.\n", i)
+			}
+			old := okIn(t, e, "create_draft", map[string]any{"account": id, "subject": "Plan", "body": body.String()})["ref"]
+			page := okIn(t, e, "get_message", map[string]any{"account": id, "ref": old, "max_chars": 100_000})
+			text := contentOf(page)["text"].(string)
+			cut := text[:20_000]
+			if page["truncated"] == true {
+				cut = text // the longest page, and not the whole text
+			}
+
+			out := okIn(t, e, "update_draft", map[string]any{"account": id, "ref": old, "subject": "Plan", "body": cut})
+			require.Equal(t, []any{"text"}, out["dropped"])
+
+			out = okIn(t, e, "update_draft", map[string]any{"account": id, "ref": out["ref"], "subject": "Plan", "body": body.String()})
+			require.Equal(t, []any{}, out["dropped"], "the whole text again")
+			out = okIn(t, e, "update_draft", map[string]any{"account": id, "ref": out["ref"], "subject": "Plan",
+				"body": strings.Replace(body.String(), "Line 3 ", "Line three ", 1)})
+			require.Equal(t, []any{}, out["dropped"], "a small change")
+		})
+	}
+}
+
+// The agent must be able to pass back every recipient, so get_message shows all of
+// a draft.
+func TestUpdateDraftToolKeepsEveryRecipient(t *testing.T) {
+	e, _, id := draftEnv(t)
+	to := make([]any, 60)
+	for i := range to {
+		to[i] = fmt.Sprintf("u%d@example.com", i)
+	}
+	old := okIn(t, e, "create_draft", map[string]any{"account": id, "to": to, "subject": "Plan", "body": "Old"})["ref"]
+
+	read := okIn(t, e, "get_message", map[string]any{"account": id, "ref": old})
+	require.Equal(t, to, read["to_emails"])
+	require.Equal(t, float64(0), read["truncated_recipients"])
+
+	out := okIn(t, e, "update_draft", map[string]any{"account": id, "ref": old, "to": read["to_emails"], "subject": "Plan", "body": "New"})
+	require.Equal(t, []any{}, out["dropped"])
+	require.Equal(t, to, okIn(t, e, "get_message", map[string]any{"account": id, "ref": out["ref"]})["to_emails"])
+}
+
+// A reply can go to a person whose address has characters outside ASCII before the
+// @. The agent can change the text of such a draft, and the person stays.
+func TestUpdateDraftToolKeepsANonASCIIRecipient(t *testing.T) {
+	const person = "an\u0430@example.com" // the last letter before the @ is Cyrillic
+	e, imapSrv, id := draftEnv(t)
+	imapSrv.Append("INBOX", []byte("From: "+person+"\r\nTo: me@example.com\r\nSubject: Plan\r\nMessage-ID: <p1@example.com>\r\n\r\nHi\r\n"))
+	inbox := okIn(t, e, "search_messages", map[string]any{"account": id, "folder": "@inbox"})["messages"].([]any)
+	require.Len(t, inbox, 1)
+	old := okIn(t, e, "create_draft", map[string]any{
+		"account": id, "reply_to": map[string]any{"ref": inbox[0].(map[string]any)["ref"]}, "body": "Hi [NAME]",
+	})["ref"]
+	read := okIn(t, e, "get_message", map[string]any{"account": id, "ref": old})
+	listed := contentOf(read)["invalid_addresses"].([]any)
+	require.Equal(t, map[string]any{"field": "to", "address": person}, listed[0])
+
+	args := map[string]any{"account": id, "ref": old, "to": []any{person}, "subject": "Re: Plan", "body": "Hi Ana"}
+	out := okIn(t, e, "update_draft", args)
+	require.Equal(t, []any{}, out["dropped"])
+
+	args["ref"], args["to"] = out["ref"], []any{person, "b\u043eb@example.com"}
+	res := callIn(t, e, "update_draft", args)
+	require.True(t, res.IsError, "another address of this kind is refused")
+	require.Contains(t, textOf(t, res), "outside ASCII before the @")
+}
+
 func TestCancelSend(t *testing.T) {
 	m := newMailSetup(t, envOptions{}, func(a *account.Account) { a.ConfirmSends = false })
 
@@ -1497,6 +1592,8 @@ func TestWriteToolErrorMapping(t *testing.T) {
 			[]string{"body or html_body", "whole draft", "Nothing was changed"}, nil, endNoRepeat},
 		{"a draft that waits in the outbox", "update_draft", service.ErrDraftQueued, "draft_queued",
 			[]string{"waits to be sent", "cancel_send", "Nothing was changed"}, nil, endNoRepeat},
+		{"a send of a draft that was replaced", "send_message", service.ErrDraftReplaced, "draft_replaced",
+			[]string{"update_draft", "Nothing was sent", "new ref", "@drafts"}, nil, endNoRepeat},
 		{"no Trash for the old version", "update_draft", service.ErrNoTrashFolder, "no_trash_folder",
 			[]string{"no Trash folder", "Nothing was changed"}, nil, endNoRepeat},
 		{"not a draft to change", "update_draft", service.ErrNotADraft, "not_a_draft",

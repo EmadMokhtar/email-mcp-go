@@ -35,7 +35,7 @@ other text of the message.
 | Error | The case |
 |---|---|
 | `ErrInvalidAddress` | An address is missing, cannot be parsed, or cannot be sent as it is: a quoted local part such as `"a b"@example.com`, a domain literal such as `bob@[1.2.3.4]`, or a space, a quote or one of `<>()[],;:\` in it |
-| `ErrNonASCIILocalPart` | A recipient that the caller typed has characters outside ASCII (English letters, digits and common signs) before the `@`. It matches `ErrInvalidAddress`. |
+| `ErrNonASCIILocalPart` | A recipient that the caller typed has characters outside ASCII (English letters, digits and common signs) before the `@`. A new version of a draft (`BuildContext.Replaces`) may keep such an address when the old version has it. It matches `ErrInvalidAddress`. |
 | `ErrNoRecipients` | The message goes to nobody. A draft may have none. |
 | `ErrHeaderInjection` | A header value has a CR (carriage return), an LF (line feed) or a NUL (the zero byte). A line break would let the value add a header, such as a Bcc. |
 | `ErrHiddenText` | The subject, the text body or a display name has a character that `CleanUntrusted` would remove. |

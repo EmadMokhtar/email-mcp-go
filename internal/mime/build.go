@@ -74,8 +74,8 @@ type BuildContext struct {
 	OriginalAttachments []mail.Attachment
 	// Replaces is the old version of the draft that this message replaces, or
 	// nil. The new version keeps its In-Reply-To and References headers as they
-	// are, and it gets the OriginalAttachments. Build does not use it for a reply
-	// or a forward.
+	// are, it gets the OriginalAttachments, and it may keep a recipient whose local
+	// part is outside ASCII. Build does not use it for a reply or a forward.
 	Replaces *mail.Message
 	// Now is the time for the Date header. The zero time means the clock.
 	Now time.Time

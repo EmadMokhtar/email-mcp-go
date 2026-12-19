@@ -81,6 +81,7 @@ const (
 	codeUserDraft           = "user_draft"
 	codeNoTrashFolder       = "no_trash_folder"
 	codeDraftQueued         = "draft_queued"
+	codeDraftReplaced       = "draft_replaced"
 	codeNoBody              = "no_body"
 	codeBadMessage          = "bad_message"
 	codeConflict            = "conflict"
@@ -218,9 +219,9 @@ func toolError(tool string, err error) *toolFailure {
 	// tool must give the advice for a read (body_format "none").
 	case isMsg:
 		return msgFail
-	// ErrUserDraft, ErrDraftQueued, ErrNoBody, ErrNoTrashFolder, ErrNotADraft,
-	// ErrBodyAndHTML, ErrDraftUnreadable, ErrHiddenAddress and ErrInexactDomain
-	// match ErrInvalidRequest too, so they come first.
+	// ErrUserDraft, ErrDraftQueued, ErrDraftReplaced, ErrNoBody, ErrNoTrashFolder,
+	// ErrNotADraft, ErrBodyAndHTML, ErrDraftUnreadable, ErrHiddenAddress and
+	// ErrInexactDomain match ErrInvalidRequest too, so they come first.
 	case errors.Is(err, service.ErrUserDraft):
 		return failure(codeUserDraft, "email-mcp has no record that it saved this draft as it is now: the user wrote it or "+
 			"changed it, or an older version of email-mcp saved it. So update_draft does not change it. Nothing was "+
@@ -228,6 +229,10 @@ func toolError(tool string, err error) *toolFailure {
 	case errors.Is(err, service.ErrDraftQueued):
 		return failure(codeDraftQueued, "This draft waits to be sent, or is being sent, and its old text would still go "+
 			"out. Nothing was changed. To change it, cancel the send with cancel_send first. "+noRepeat)
+	case errors.Is(err, service.ErrDraftReplaced):
+		return failure(codeDraftReplaced, "update_draft replaced this draft with a new version, so its old text does not "+
+			"go out. Nothing was sent. Send the new ref that update_draft returned, or search the folder @drafts for "+
+			"the new version. "+noRepeat)
 	case errors.Is(err, service.ErrNoBody):
 		return failure(codeNoBody, "Give body or html_body: the new version replaces the whole draft, so its text would "+
 			"be gone. Nothing was changed. Read the draft with get_message first. "+noRepeat)
@@ -376,7 +381,7 @@ var messageErrors = []struct {
 	// ErrNonASCIILocalPart matches ErrInvalidAddress too, so it comes first.
 	{mime.ErrNonASCIILocalPart, "An address in to, cc or bcc has characters outside ASCII before the @. That part has " +
 		"no ASCII form, so the user could not tell it from a look-alike. Only a reply can reach such an address, " +
-		"and the user is always asked."},
+		"or a new version of a draft that has the address already, and the user is always asked."},
 	{mime.ErrInvalidAddress, "An address is not valid, or it cannot be sent as it is (for example a quoted name before " +
 		"the @, or an IP address after it). Check to, cc and bcc."},
 	{mime.ErrNoRecipients, "The message has no recipients. Give at least one address in to, cc or bcc."},

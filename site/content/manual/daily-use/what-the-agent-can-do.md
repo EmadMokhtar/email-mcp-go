@@ -96,7 +96,11 @@ lists what else the mail server needs.
     for it.
   - The agent must pass back every other part that must stay. The result lists
     under `dropped` what the new version no longer has: recipients, the subject,
-    attachments or the formatting. The agent can then correct it.
+    the end of the text, attachments or the formatting. The agent can then
+    correct it. The old version is in the Trash, so no text is lost.
+  - The change does not stop halfway when you cancel it. So the Drafts folder
+    does not get two versions.
+  - After the change, email-mcp does not send the old version any more.
 - **`create_draft`, `update_draft` and `send_message`:** The body is plain text
   (`body`) or HTML (`html_body`), not both. To get a formatted draft or message,
   ask the agent to use HTML. With HTML, the message has an HTML part and a plain
@@ -154,7 +158,8 @@ also a real one with characters outside ASCII, moves into the marked content
 that cannot be seen shows there as the replacement character (U+FFFD: a sign
 that stands for a character that cannot be shown), so such an address never
 reads as a clean one. A header with more than 50 addresses is cut, and
-`truncated_recipients` says how many are left out. A reply by `ref` still
+`truncated_recipients` says how many are left out. `get_message` does not cut
+the addresses of a draft. A reply by `ref` still
 reaches a real address with characters outside ASCII. A reply to an address
 with a hidden character is refused, because the user could not see the exact
 address.

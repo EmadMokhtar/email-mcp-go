@@ -86,12 +86,13 @@ func resolveRecipients(c mail.Compose, bc BuildContext) (recipients, error) {
 			return recipients{}, err
 		}
 	}
+	known := replacedRecipients(c, bc)
 	for _, part := range []struct {
 		field string
 		given []string
 		into  *[]*netmail.Address
 	}{{"to", c.To, &r.to}, {"cc", c.Cc, &r.cc}, {"bcc", c.Bcc, &r.bcc}} {
-		list, err := parseRecipients(part.field, part.given)
+		list, err := parseRecipients(part.field, part.given, known)
 		if err != nil {
 			return recipients{}, err
 		}
@@ -149,11 +150,12 @@ func originalAddresses(field string, list []mail.Address) ([]*netmail.Address, e
 // parseRecipients parses the address strings of one Compose field. Each
 // string must hold one address, and its display name must have no hidden text
 // (ErrHiddenText). These are the addresses that the caller typed, so a local part
-// outside ASCII is refused here too (ErrNonASCIILocalPart). The addresses of an
-// original message do not pass here: a person with such an address must stay
-// reachable by a reply, and the service then always asks. FromDraft does not use
-// these checks: it sends a draft as it was saved.
-func parseRecipients(field string, given []string) ([]*netmail.Address, error) {
+// outside ASCII is refused here too (ErrNonASCIILocalPart), unless the address is
+// in known (see replacedRecipients). The addresses of an original message do not
+// pass here: a person with such an address must stay reachable by a reply, and the
+// service then always asks. FromDraft does not use these checks: it sends a draft
+// as it was saved.
+func parseRecipients(field string, given []string, known map[string]bool) ([]*netmail.Address, error) {
 	out := make([]*netmail.Address, 0, len(given))
 	for i, s := range given {
 		name := fmt.Sprintf("%s[%d]", field, i)
@@ -173,12 +175,32 @@ func parseRecipients(field string, given []string) ([]*netmail.Address, error) {
 		}
 		// A hidden character is left to the check of the service (send and
 		// create_draft both run it), which refuses it with its own error.
-		if local, _ := splitAddress(a.Address); !isPrintableASCII(local) && CleanUntrusted(local) == local {
+		if local, _ := splitAddress(a.Address); !isPrintableASCII(local) && CleanUntrusted(local) == local && !known[a.Address] {
 			return nil, fmt.Errorf("%w: %s", ErrNonASCIILocalPart, name)
 		}
 		out = append(out, a)
 	}
 	return out, nil
+}
+
+// replacedRecipients returns the recipients of the draft that the message
+// replaces, or nothing when it replaces none. The new version may keep each of
+// them, also one with a local part outside ASCII: a reply put it in the draft, and
+// the service always asks before a send to it.
+//
+// The addresses are compared as they are, with their case: two letters outside
+// ASCII that look alike can have the same lower case form.
+func replacedRecipients(c mail.Compose, bc BuildContext) map[string]bool {
+	if !replacesDraft(c, bc) {
+		return nil
+	}
+	known := map[string]bool{}
+	for _, list := range [][]mail.Address{bc.Replaces.To, bc.Replaces.Cc, bc.Replaces.Bcc} {
+		for _, a := range list {
+			known[a.Email] = true
+		}
+	}
+	return known
 }
 
 // checkAddress checks a parsed address. The name and the address must not

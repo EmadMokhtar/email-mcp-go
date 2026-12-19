@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math"
 	stdmime "mime"
 	"strings"
 	"time"
@@ -27,7 +28,9 @@ const (
 	trustUntrusted = "untrusted"
 	// maxListedAddresses is the most addresses of one header that a result
 	// holds, and the most entries of invalid_addresses. A message can name many
-	// people, and each one is text that a sender chose.
+	// people, and each one is text that a sender chose. A draft that get_message
+	// returns has no limit: the user or the agent wrote it, and the agent must pass
+	// every address back to update_draft.
 	maxListedAddresses = 50
 	// maxMediaNameBytes is the longest type or subtype of a content type
 	// (RFC 6838: 127 characters).
@@ -127,7 +130,7 @@ type MessageOut struct {
 	ReplyToEmails []string `json:"reply_to_emails"`
 	// InvalidAddress and TruncatedRecipients have the meaning of SummaryOut.
 	InvalidAddress      bool                   `json:"invalid_address" jsonschema:"True when an address of the message is not in plain form. It is left out here, and its text is in untrusted.content.invalid_addresses."`
-	TruncatedRecipients int                    `json:"truncated_recipients" jsonschema:"How many addresses are not in this result, because a header holds more than 50."`
+	TruncatedRecipients int                    `json:"truncated_recipients" jsonschema:"How many addresses are not in this result, because a header holds more than 50. Always 0 for a draft."`
 	Seen                bool                   `json:"seen"`
 	Flagged             bool                   `json:"flagged"`
 	Draft               bool                   `json:"draft" jsonschema:"True for a draft. Only a draft can be sent as it was saved."`
@@ -168,13 +171,15 @@ func cleanAll(in []string) []string {
 // the service takes the addresses from the message itself, and mime checks them
 // again there. So an empty address here cannot change who a message goes to.
 type addressSorter struct {
+	// limit is the most addresses of one header, and the most entries of invalid.
+	limit     int
 	invalid   []InvalidAddress
 	truncated int
 }
 
-func newAddressSorter() *addressSorter {
+func newAddressSorter(limit int) *addressSorter {
 	// The list is never nil, so it encodes as [].
-	return &addressSorter{invalid: []InvalidAddress{}}
+	return &addressSorter{limit: limit, invalid: []InvalidAddress{}}
 }
 
 // one returns the address when it is in plain form. Otherwise it returns an empty
@@ -192,7 +197,7 @@ func (a *addressSorter) one(field, address string) string {
 		return ""
 	case mime.IsPlainAddress(address):
 		return address
-	case len(a.invalid) == maxListedAddresses:
+	case len(a.invalid) == a.limit:
 		a.truncated++
 		return ""
 	}
@@ -204,14 +209,13 @@ func (a *addressSorter) one(field, address string) string {
 	return ""
 }
 
-// list returns the addresses of one header in plain form, at most
-// maxListedAddresses of them. The result is never nil, so it encodes as [].
+// list returns the addresses of one header in plain form, at most a.limit of them. The result is never nil, so it encodes as [].
 func (a *addressSorter) list(field string, in []mail.Address) []string {
-	out := make([]string, 0, min(len(in), maxListedAddresses))
+	out := make([]string, 0, min(len(in), a.limit))
 	for _, address := range in {
 		switch e := a.one(field, address.Email); {
 		case e == "":
-		case len(out) == maxListedAddresses:
+		case len(out) == a.limit:
 			a.truncated++
 		default:
 			out = append(out, e)
@@ -246,7 +250,7 @@ func formatTime(t time.Time) string {
 
 // summaryOut shapes one summary.
 func summaryOut(s mail.Summary) SummaryOut {
-	addresses := newAddressSorter()
+	addresses := newAddressSorter(maxListedAddresses)
 	from := addresses.one("from", s.From.Email)
 	to := addresses.list("to", s.To)
 	return SummaryOut{
@@ -289,7 +293,11 @@ func messageOut(m *mail.Message) MessageOut {
 		atts[i] = AttachmentRef{ID: a.ID, ContentType: contentType(a.ContentType), Size: a.Size}
 		names[i] = clean(a.Filename)
 	}
-	addresses := newAddressSorter()
+	limit := maxListedAddresses
+	if m.Draft {
+		limit = math.MaxInt
+	}
+	addresses := newAddressSorter(limit)
 	from := addresses.one("from", m.From.Email)
 	to := addresses.list("to", m.To)
 	cc := addresses.list("cc", m.Cc)

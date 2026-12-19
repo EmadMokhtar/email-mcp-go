@@ -61,6 +61,9 @@ tool is one action that the agent can call, such as `get_message`.
 - `update_draft` saves the new version first, and then moves the old version to
   the Trash. If that move does not work, you have both versions in the Drafts
   folder, and the agent gets the reference of the new one.
+- `update_draft` tells the agent that the end of the text is gone only when the
+  new text is at least 100 characters shorter. It does not notice a part that is
+  missing in the middle. The old version is in the Trash.
 
 ## What the mail server needs
 

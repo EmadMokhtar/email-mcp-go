@@ -136,10 +136,14 @@ the swap. No tool lets the agent write or change a row.
   - `create_draft` writes origin `agent`.
   - `update_draft` of an `agent` draft writes the new version as `agent`.
   - The new version of a swap (a draft of the user's) is written as `user`.
-- A row is deleted when its draft is discarded, sent with `send_message`
-  (`draft_ref`), or replaced by `update_draft`. A row whose ref gives "not
-  found" or "stale" when used is deleted too. A row left behind is harmless: a
-  ref is never used again for another message.
+- A row is deleted when its draft is discarded, or sent with `send_message`
+  (`draft_ref`). A row whose ref gives "not found" or "stale" when used is
+  deleted too. A row left behind is harmless: a ref is never used again for
+  another message.
+- The row of a draft that `update_draft` replaces stays, with the mark
+  `replaced`. The outbox takes no message that was made from a draft with this
+  mark. *(Added after the review of pull request 1: a send that runs at the same
+  time could put the old text in the outbox.)*
 
 ### 3. The setting Confirm draft changes
 
@@ -180,7 +184,8 @@ the swap. No tool lets the agent write or change a row.
 
 - **The agent passes every field back.** The new version has only what the
   request has, apart from the thread headers. To make this possible,
-  `get_message` gets a new field `bcc_emails`. It is filled only for a message
+  `get_message` returns every address of a draft, and not only the first 50 of a
+  header. It also gets a new field `bcc_emails`. It is filled only for a message
   with the `\Draft` flag, from the Bcc of the IMAP envelope. `mail.Message`
   gets a `Bcc` field for it. `get_message` already returns `reply_to_emails`.
 - **Reply-To is keep or drop.** `reply_to_emails` accepts only addresses that
@@ -191,7 +196,9 @@ the swap. No tool lets the agent write or change a row.
   the From address, so a Reply-To that equals the From address counts as none.
 - **Nothing is lost without a word.** The service compares the old draft with
   the new version and lists what the new version does not have: recipients (To,
-  Cc or Bcc), the subject, Reply-To, attachments, and the HTML formatting. The
+  Cc or Bcc), the subject, the end of the text, Reply-To, attachments, and the
+  HTML formatting. The end of the text is in the list because an agent can read
+  only the first page of a long draft and pass that back. The
   list is in the output (`dropped`) and in the preview. It holds fixed codes and
   no text of the message. *(My call: the agent can then correct itself, and the
   user sees the loss before the approval. To and Cc are in the list because
@@ -211,7 +218,10 @@ the swap. No tool lets the agent write or change a row.
   draft. `attachments` adds new ones. The 10 MB limit (`mime.MaxAttachmentBytes`)
   covers the kept and the new attachments together.
 - The new version is built with `mime.Build`, like `create_draft`: the HTML
-  cleaner, the check of shown addresses, a new Message-ID and Date.
+  cleaner, the check of shown addresses, a new Message-ID and Date. There is one
+  exception: the new version may keep a recipient with characters outside ASCII
+  before the `@`, when the old draft has it. A reply can put such an address in a
+  draft.
 - The server refuses a message without the `\Draft` flag before anything
   changes (the same check as `DiscardDraft`).
 - A new version without a body is refused before anything changes. An agent that
@@ -230,11 +240,17 @@ new version), `dropped` (see above), and `approval_link` for
 
 **An `agent` draft** (no confirmation):
 
-1. Save the new version (`SaveDraft`), and write its row as `agent`.
-2. Move the old version to the Trash, and delete its row.
-3. Return `done` and the new ref.
+1. Mark the row of the old version as `replaced`. This fails when the draft waits
+   in the outbox. The check and the mark are one SQL statement.
+2. Save the new version (`SaveDraft`), and write its row as `agent`. If the save
+   fails, take the mark away.
+3. Move the old version to the Trash.
+4. Return `done` and the new ref.
 
-If step 2 fails, the error wraps `mail.ErrPartial` and gives the new ref, so
+Steps 1 to 3 go on when the caller cancels the call, for at most 2 minutes. A
+stop in the middle would leave two versions.
+
+If step 3 fails, the error wraps `mail.ErrPartial` and gives the new ref, so
 the agent does not save a third copy. The old version keeps its `agent` row, so
 the agent can discard it later with no question.
 

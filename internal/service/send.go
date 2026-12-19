@@ -373,6 +373,9 @@ func (s *Service) deliver(ctx context.Context, acc access, msg *mail.RawMessage,
 		return nil, err
 	}
 	item, err := s.d.Outbox.Enqueue(ctx, t, id, msg, window, draft)
+	if errors.Is(err, store.ErrDraftReplaced) {
+		err = ErrDraftReplaced
+	}
 	if err != nil {
 		s.endAction(ctx, t, pendingID, confirm.StateRejected, "")
 		s.finish(ctx, acc, toolSend, 1, recipients, "", err)
@@ -523,7 +526,9 @@ type sendContent struct {
 // the saved draft. It also returns what the preview shows of its content. A
 // draft must have the draft state (ErrNotADraft), be from the address of the
 // account (ErrDraftNotFromAccount), and be readable in full, its HTML included
-// (ErrDraftUnreadable).
+// (ErrDraftUnreadable). A draft that UpdateDraft has replaced is refused
+// (ErrDraftReplaced) before anyone is asked. The outbox checks this again, for an
+// update that starts later (see store.MarkDraftReplaced).
 func (s *Service) buildSend(ctx context.Context, b mail.Backend, a *account.Account, req *sendRequest) (*mail.RawMessage, sendContent, error) {
 	if req.compose != nil {
 		msg, atts, err := s.buildMessage(ctx, b, a, *req.compose, false)
@@ -531,6 +536,12 @@ func (s *Service) buildSend(ctx context.Context, b mail.Backend, a *account.Acco
 			return nil, sendContent{}, err
 		}
 		return msg, composedContent(msg.Data, atts), nil
+	}
+	switch row, err := s.d.Store.GetDraft(ctx, a.TenantID, a.ID, string(req.draft)); {
+	case err == nil && row.Replaced:
+		return nil, sendContent{}, ErrDraftReplaced
+	case err != nil && !errors.Is(err, store.ErrNotFound):
+		return nil, sendContent{}, err
 	}
 	// Only a real draft is sent as it is. A received message with a From forged
 	// to the user's own address, or an old message in Sent, is not one. The
