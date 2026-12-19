@@ -48,11 +48,12 @@ before the agent moves mail to the Trash. So:
 - every send asks you first;
 - moving mail to the Trash needs level 5. Mail servers differ, so email-mcp may
   not recognize every Trash folder. The exceptions are drafts. At level 3
-  `discard_draft` moves a draft to the Trash without a question. When the agent
-  sends a saved draft (`send_message` with `draft_ref`, the reference of the
-  draft), email-mcp moves that draft to the Trash after the mail server takes
-  the message (level 4 is enough). Neither counts toward the daily Trash limit
-  (see [Limits that stay
+  `discard_draft` moves a draft to the Trash without a question, and
+  `update_draft` moves the old version of a draft there when it saves a new
+  version. When the agent sends a saved draft (`send_message` with `draft_ref`,
+  the reference of the draft), email-mcp moves that draft to the Trash after the
+  mail server takes the message (level 4 is enough). None of them counts toward
+  the daily Trash limit (see [Limits that stay
   on](/manual/daily-use/full-autonomy-and-limits/#limits-that-stay-on)).
 
 The page [Confirmations](/manual/daily-use/confirmations/) explains the two

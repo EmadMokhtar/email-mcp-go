@@ -181,7 +181,8 @@ const MaxMediaTypeBytes = 100
 
 // OutgoingAttachments returns the attachments that Build writes for a message,
 // with the file names and the content types that go out: the original ones for a
-// forward that asks for them, then the new ones. The file name and the content
+// forward that asks for them, or for a message that replaces a draft (see
+// BuildContext.Replaces), then the new ones. The file name and the content
 // type of an original attachment come from a third party, so they are cleaned
 // (see cleanOriginalName and originalContentType). A file name that is empty,
 // also after the cleaning, is "attachment". An empty content type is found from
@@ -191,7 +192,7 @@ const MaxMediaTypeBytes = 100
 // It does not check the values: see newAttachment.
 func OutgoingAttachments(c mail.Compose, bc BuildContext) []mail.OutgoingAttachment {
 	var out []mail.OutgoingAttachment
-	if c.ForwardOf != nil && c.IncludeOriginalAttachments {
+	if (c.ForwardOf != nil && c.IncludeOriginalAttachments) || replacesDraft(c, bc) {
 		for _, a := range bc.OriginalAttachments {
 			out = append(out, mail.OutgoingAttachment{
 				Filename: cleanOriginalName(a.Filename), ContentType: originalContentType(a.ContentType), Data: a.Data,

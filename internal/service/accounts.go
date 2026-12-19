@@ -43,7 +43,7 @@ var auditTools = []string{
 	toolCreateTag, toolCreateToken, toolDiscardDraft, toolGetAttachment, toolGetMessage, toolGetSendStatus,
 	toolListAccounts, toolListFolders, toolListNewMessages, toolListTags, toolMove, toolReconnectAccount,
 	toolRejectPending, toolRemoveAccount, toolRequestPermission, toolRevokeToken, toolSearchMessages, toolSend,
-	toolSetFlags, toolTag, toolTrash, toolUpdateSettings, ToolUnknown,
+	toolSetFlags, toolTag, toolTrash, toolUpdateDraft, toolUpdateSettings, ToolUnknown,
 }
 
 // AuditTools returns the names of the tools that the service writes in the

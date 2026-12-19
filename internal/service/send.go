@@ -92,10 +92,10 @@ var (
 	// account, so the service does not send it from that account.
 	ErrDraftNotFromAccount = errors.New("service: the draft is not from the address of this account, so it is not sent")
 
-	// ErrNotADraft means that the message to send as a draft does not have the
-	// draft state. Only a draft is sent as it was saved. It matches
-	// ErrInvalidRequest.
-	ErrNotADraft = fmt.Errorf("%w: the message is not a draft, so it is not sent. Send a saved draft, or write a new message", ErrInvalidRequest)
+	// ErrNotADraft means that the message to send as a draft, or to change with
+	// UpdateDraft, does not have the draft state. Only a draft is sent as it was
+	// saved, and only a draft is changed. It matches ErrInvalidRequest.
+	ErrNotADraft = fmt.Errorf("%w: the message is not a draft, so it is not sent or changed. Use a saved draft, or write a new message", ErrInvalidRequest)
 
 	// ErrBodyAndHTML means that a message has both a body and an HTML body. Most
 	// mail programs show the HTML, while a preview could show the other text, so

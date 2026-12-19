@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -40,7 +41,7 @@ type hints struct {
 	readOnly, destructive, idempotent, openWorld bool
 }
 
-// wantTools are the twenty tools and their hints. A hint that the plan does not
+// wantTools are the twenty-one tools and their hints. A hint that the plan does not
 // name is false.
 var wantTools = map[string]hints{
 	"list_accounts":             {readOnly: true},
@@ -57,6 +58,7 @@ var wantTools = map[string]hints{
 	"tag_messages":              {idempotent: true},
 	"move_messages":             {idempotent: true},
 	"create_draft":              {},
+	"update_draft":              {},
 	"discard_draft":             {},
 	"send_message":              {openWorld: true},
 	"cancel_send":               {},
@@ -77,7 +79,7 @@ func TestToolsListFullSet(t *testing.T) {
 	for name := range wantTools {
 		names = append(names, name)
 	}
-	require.Len(t, first.Tools, 20)
+	require.Len(t, first.Tools, 21)
 	require.ElementsMatch(t, names, toolNames(first.Tools), "the exact set of tools")
 	require.Equal(t, toolNames(first.Tools), toolNames(second.Tools), "the order must be stable")
 	for _, tool := range first.Tools {
@@ -113,13 +115,31 @@ func TestComposeToolsPointToTheHTMLBody(t *testing.T) {
 	}
 	require.Contains(t, tools[toolCreateDraft].Description, "For a formatted message, give html_body instead of body.")
 
-	for _, name := range []string{toolCreateDraft, toolSendMessage} {
+	for _, name := range []string{toolCreateDraft, toolUpdateDraft, toolSendMessage} {
 		t.Run(name, func(t *testing.T) {
 			require.Contains(t, propertyDescription(t, tools[name], "body"),
 				"For formatting (headings, bold, lists, tables, links), give html_body instead.")
 			require.Contains(t, propertyDescription(t, tools[name], "html_body"),
 				"A link keeps its url only when the text part shows the whole url.")
 		})
+	}
+}
+
+// Without these hints, agents save a new draft for each change, and the user must
+// clean up the Drafts folder by hand.
+func TestDraftToolsPointToUpdateDraft(t *testing.T) {
+	e := newEnv(t, envOptions{backends: &countingFactory{}})
+	res, err := e.cs.ListTools(context.Background(), nil)
+	require.NoError(t, err)
+
+	about := map[string]string{}
+	for _, tool := range res.Tools {
+		about[tool.Name] = tool.Description
+	}
+	require.Contains(t, about[toolCreateDraft], "To change a saved draft, use update_draft, not a new create_draft.")
+	// A field that the agent does not pass back is gone.
+	for _, hint := range []string{"read it with get_message first", "bcc_emails as bcc", "body_format html", "a draft that the user wrote"} {
+		require.Contains(t, about[toolUpdateDraft], hint)
 	}
 }
 
@@ -722,10 +742,10 @@ func attachmentOf(t *testing.T, raw []byte, filename string) []byte {
 func TestComposeAttachmentLimit(t *testing.T) {
 	b64 := func(n int) string { return base64.StdEncoding.EncodeToString(make([]byte, n)) }
 
-	exact := ComposeIn{To: []string{"you@example.com"}, Attachments: []AttachmentIn{
+	exact := ComposeIn{MessageIn: MessageIn{To: []string{"you@example.com"}, Attachments: []AttachmentIn{
 		{Filename: "a", DataBase64: b64(service.MaxAttachmentBytes - 1)},
 		{Filename: "b", DataBase64: b64(1)},
-	}}
+	}}}
 	c, err := exact.toCompose()
 	require.NoError(t, err, "exactly 10 MB is allowed")
 	require.Len(t, c.Attachments, 2)
@@ -744,7 +764,7 @@ func TestComposeAttachmentLimit(t *testing.T) {
 	}
 	for name, atts := range overs {
 		t.Run(name, func(t *testing.T) {
-			_, err := ComposeIn{To: []string{"you@example.com"}, Attachments: atts}.toCompose()
+			_, err := ComposeIn{MessageIn: MessageIn{To: []string{"you@example.com"}, Attachments: atts}}.toCompose()
 			require.Error(t, err)
 			fail := toolError("send_message", err)
 			require.Equal(t, codeTooLarge, fail.code)
@@ -753,7 +773,7 @@ func TestComposeAttachmentLimit(t *testing.T) {
 		})
 	}
 
-	bad := ComposeIn{Attachments: []AttachmentIn{{Filename: "a", DataBase64: b64(3)}, {Filename: "b", DataBase64: "%%%"}}}
+	bad := ComposeIn{MessageIn: MessageIn{Attachments: []AttachmentIn{{Filename: "a", DataBase64: b64(3)}, {Filename: "b", DataBase64: "%%%"}}}}
 	_, err = bad.toCompose()
 	require.Error(t, err)
 	require.Contains(t, toolError("create_draft", err).text, "attachments[1].data_base64")
@@ -761,10 +781,12 @@ func TestComposeAttachmentLimit(t *testing.T) {
 
 func TestComposeFields(t *testing.T) {
 	in := ComposeIn{
-		To: []string{"a@example.com"}, Cc: []string{"b@example.com"}, Bcc: []string{"c@example.com"},
-		Subject: "S", Body: "B", HTMLBody: "<p>B</p>",
+		MessageIn: MessageIn{
+			To: []string{"a@example.com"}, Cc: []string{"b@example.com"}, Bcc: []string{"c@example.com"},
+			Subject: "S", Body: "B", HTMLBody: "<p>B</p>",
+			Attachments: []AttachmentIn{{Filename: "f.txt", ContentType: "text/plain", DataBase64: base64.StdEncoding.EncodeToString([]byte("hi"))}},
+		},
 		ReplyTo: &ReplyIn{Ref: "r1", All: true}, IncludeOriginalAttachments: true,
-		Attachments: []AttachmentIn{{Filename: "f.txt", ContentType: "text/plain", DataBase64: base64.StdEncoding.EncodeToString([]byte("hi"))}},
 	}
 
 	c, err := in.toCompose()
@@ -777,11 +799,11 @@ func TestComposeFields(t *testing.T) {
 		Attachments: []mail.OutgoingAttachment{{Filename: "f.txt", ContentType: "text/plain", Data: []byte("hi")}},
 	}, c)
 
-	fwd, err := ComposeIn{To: []string{"a@example.com"}, ForwardOf: "r2"}.toCompose()
+	fwd, err := ComposeIn{MessageIn: MessageIn{To: []string{"a@example.com"}}, ForwardOf: "r2"}.toCompose()
 	require.NoError(t, err)
 	require.Equal(t, mail.Ref("r2"), *fwd.ForwardOf)
 
-	_, err = ComposeIn{To: []string{"a@example.com"}, ReplyTo: &ReplyIn{}}.toCompose()
+	_, err = ComposeIn{MessageIn: MessageIn{To: []string{"a@example.com"}}, ReplyTo: &ReplyIn{}}.toCompose()
 	require.Error(t, err, "a reply needs the ref of the original")
 }
 
@@ -1096,6 +1118,70 @@ func TestDraftTools(t *testing.T) {
 	})
 }
 
+func TestUpdateDraftTool(t *testing.T) {
+	imapSrv := imaptest.New(t)
+	imapSrv.Create("Drafts", imap.MailboxAttrDrafts)
+	imapSrv.Create("Trash", imap.MailboxAttrTrash)
+	e := newEnv(t, envOptions{})
+	a := e.mailAccount(imapSrv, smtptest.New(t), func(a *account.Account) { a.Levels[account.AreaMail] = account.MailDraft })
+	id := string(a.ID)
+	res := callIn(t, e, "create_draft", map[string]any{
+		"account": id, "to": []any{"you@example.com"}, "bcc": []any{"carol@example.com"}, "subject": "Plan", "body": "Hi [NAME]",
+		"attachments": []any{map[string]any{"filename": "plan.txt", "data_base64": base64.StdEncoding.EncodeToString([]byte("the plan"))}},
+	})
+	require.False(t, res.IsError, textOf(t, res))
+	old := structured(t, res)["ref"]
+	res = callIn(t, e, "get_message", map[string]any{"account": id, "ref": old})
+	require.False(t, res.IsError, textOf(t, res))
+	require.Equal(t, []any{"carol@example.com"}, structured(t, res)["bcc_emails"])
+
+	res = callIn(t, e, "update_draft", map[string]any{
+		"account": id, "ref": old, "to": []any{"you@example.com"}, "subject": "Plan", "body": "Hi Bob", "keep_attachments": true,
+	})
+
+	require.False(t, res.IsError, textOf(t, res))
+	out := structured(t, res)
+	require.Equal(t, "done", out["status"])
+	require.Equal(t, []any{"bcc"}, out["dropped"])
+	require.NotEqual(t, old, out["ref"])
+	require.Equal(t, []any{out["ref"]}, searchRefs(t, e, a, "@drafts"), "one draft, and the search gives the same ref")
+	require.Len(t, searchRefs(t, e, a, "@trash"), 1)
+	res = callIn(t, e, "get_message", map[string]any{"account": id, "ref": out["ref"]})
+	require.False(t, res.IsError, textOf(t, res))
+	require.Contains(t, wireOf(t, res), "Hi Bob")
+	require.Len(t, structured(t, res)["attachments"], 1, "the attachment is kept")
+
+	t.Run("the old ref no longer works", func(t *testing.T) {
+		res := callIn(t, e, "update_draft", map[string]any{"account": id, "ref": old, "body": "Again"})
+		require.True(t, res.IsError)
+		require.Contains(t, textOf(t, res), "not found")
+		require.Len(t, searchRefs(t, e, a, "@drafts"), 1)
+	})
+
+	t.Run("a new version without a body is refused", func(t *testing.T) {
+		res := callIn(t, e, "update_draft", map[string]any{"account": id, "ref": out["ref"], "to": []any{"you@example.com", "bob@example.com"}, "subject": "Plan"})
+		require.True(t, res.IsError)
+		require.Contains(t, textOf(t, res), "body or html_body")
+		require.Equal(t, []any{out["ref"]}, searchRefs(t, e, a, "@drafts"), "the text of the draft is still there")
+	})
+
+	t.Run("a draft of the user is refused", func(t *testing.T) {
+		imapSrv.Append("Drafts", []byte("From: me@example.com\r\nSubject: Mine\r\nMessage-ID: <u1@example.com>\r\n\r\nMy text\r\n"), imap.FlagDraft)
+		before := searchRefs(t, e, a, "@drafts")
+		require.Len(t, before, 2)
+		for _, ref := range before {
+			if ref == out["ref"] {
+				continue
+			}
+			res := callIn(t, e, "update_draft", map[string]any{"account": id, "ref": ref, "body": "Changed"})
+			require.True(t, res.IsError)
+			require.Contains(t, textOf(t, res), "the user wrote it or changed it")
+			require.True(t, strings.HasSuffix(textOf(t, res), endNoRepeat))
+		}
+		require.ElementsMatch(t, before, searchRefs(t, e, a, "@drafts"))
+	})
+}
+
 func TestCancelSend(t *testing.T) {
 	m := newMailSetup(t, envOptions{}, func(a *account.Account) { a.ConfirmSends = false })
 
@@ -1403,6 +1489,20 @@ func TestWriteToolErrorMapping(t *testing.T) {
 			[]string{"10 MB", "attachments"}, []string{"body_format"}, endNoRepeat},
 		{"attachments too large for a draft", "create_draft", mail.ErrTooLarge, "too_large",
 			[]string{"10 MB", "attachments"}, []string{"body_format"}, endNoRepeat},
+		{"attachments too large for a new version", "update_draft", mail.ErrTooLarge, "too_large",
+			[]string{"10 MB", "attachments"}, []string{"body_format"}, endNoRepeat},
+		{"a draft of the user", "update_draft", service.ErrUserDraft, "user_draft",
+			[]string{"no record", "the user wrote it or changed it", "older version of email-mcp", "Nothing was changed"}, nil, endNoRepeat},
+		{"a new version without a body", "update_draft", service.ErrNoBody, "no_body",
+			[]string{"body or html_body", "whole draft", "Nothing was changed"}, nil, endNoRepeat},
+		{"a draft that waits in the outbox", "update_draft", service.ErrDraftQueued, "draft_queued",
+			[]string{"waits to be sent", "cancel_send", "Nothing was changed"}, nil, endNoRepeat},
+		{"no Trash for the old version", "update_draft", service.ErrNoTrashFolder, "no_trash_folder",
+			[]string{"no Trash folder", "Nothing was changed"}, nil, endNoRepeat},
+		{"not a draft to change", "update_draft", service.ErrNotADraft, "not_a_draft",
+			[]string{"not a draft", "not changed", "@drafts"}, []string{"sent"}, endNoRepeat},
+		{"the old version stays", "update_draft", &service.DraftReplaceError{NewRef: "new-ref", Err: errors.New("NO secret-subject")},
+			"partial", []string{"new-ref", "discard_draft"}, []string{"secret-subject"}, endNoRepeat},
 		{"a body too large to read", "get_message", mail.ErrTooLarge, "too_large", []string{`body_format "none"`}, nil, endNoRepeat},
 		{"permission", "set_flags", &service.PermissionError{
 			Decision: policyReason("Organizing needs level 2 (Organize)."), Link: "https://mcp.test/settings/a1?area=mail&level=2",
@@ -1453,7 +1553,10 @@ func TestSendRefusesBodyAndHTMLBody(t *testing.T) {
 	args := sendArgs(m.a)
 	args["html_body"] = "<p>Another text</p>"
 
-	for _, tool := range []string{"send_message", "create_draft"} {
+	// The check comes before the draft is read, so any ref works here.
+	update := maps.Clone(args)
+	update["ref"] = "r1"
+	for tool, args := range map[string]map[string]any{"send_message": args, "create_draft": args, "update_draft": update} {
 		res := callIn(t, m.e, tool, args)
 
 		require.True(t, res.IsError, tool)

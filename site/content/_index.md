@@ -117,7 +117,7 @@ levels:
       and new folders, never go into a folder that email-mcp recognizes as the
       Trash, or into a folder inside that folder.
   # discard_draft moves a draft to the Trash at level 3, and it never asks
-  # (internal/service/write.go, DiscardDraft), so the page says so after
+  # (internal/service/drafts.go, DiscardDraft), so the page says so after
   # "Write drafts".
   - term: 3 Draft
     text: >-  # T13 T16

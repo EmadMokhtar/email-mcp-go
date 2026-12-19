@@ -155,6 +155,12 @@ type Attachment struct {
 type Message struct {
 	Summary
 	Cc, ReplyTo []Address
+	// Bcc is filled only for a draft (Summary.Draft). Any other message has none
+	// here, also when the server reports one.
+	Bcc []Address
+	// HasHTML is true when the message has an HTML version of its body. It does
+	// not depend on BodyOptions.
+	HasHTML bool
 	// MessageID, InReplyTo and References are the message identifier headers.
 	MessageID, InReplyTo string
 	References           []string

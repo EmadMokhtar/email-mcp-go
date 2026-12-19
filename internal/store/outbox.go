@@ -124,6 +124,23 @@ func (s *Store) GetOutbox(ctx context.Context, tenant account.TenantID, id strin
 	return row, nil
 }
 
+// DraftWaitsInOutbox reports whether a message that was made from the draft is
+// queued or is being sent.
+func (s *Store) DraftWaitsInOutbox(ctx context.Context, tenant account.TenantID, acct account.AccountID, ref string) (bool, error) {
+	if err := validateAccountIDs(tenant, acct); err != nil {
+		return false, err
+	}
+	var waits bool
+	err := s.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM outbox
+			WHERE tenant_id = ? AND account_id = ? AND draft_ref = ? AND status IN (?, ?))`,
+		string(tenant), string(acct), ref, outboxQueued, outboxSending).Scan(&waits)
+	if err != nil {
+		return false, fmt.Errorf("store: look up a draft in the outbox: %w", err)
+	}
+	return waits, nil
+}
+
 // GetOutboxMessage returns the sealed message of an item and the version of the
 // tenant key that sealed it. It returns ErrNotFound if the tenant has no item
 // with this id, or if the item has ended and its message is deleted.

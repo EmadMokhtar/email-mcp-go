@@ -79,6 +79,7 @@ func TestEveryToolCallIsInTheActivityLog(t *testing.T) {
 	run("tag_messages", map[string]any{"account": acct, "refs": []any{ref(0)}, "add": []any{"work"}})
 	run("move_messages", map[string]any{"account": acct, "refs": []any{ref(1)}, "folder": "@archive"})
 	draft := run("create_draft", map[string]any{"account": acct, "to": []any{rcptAddress}, "subject": draftSubject, "body": draftBody})
+	draft = run("update_draft", map[string]any{"account": acct, "ref": draft["ref"], "to": []any{rcptAddress}, "subject": draftSubject, "body": draftBody})
 	run("discard_draft", map[string]any{"account": acct, "ref": draft["ref"]})
 	sent := run("send_message", sendArgs(a.ID))
 	run("get_send_status", map[string]any{"account": acct, "send_id": sent["send_id"]})
