@@ -192,7 +192,7 @@ func TestServeStdioRoundTrip(t *testing.T) {
 
 	tools, err := cs.ListTools(context.Background(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 20)
+	require.Len(t, tools.Tools, 21)
 
 	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "connect_account"})
 	require.NoError(t, err)
