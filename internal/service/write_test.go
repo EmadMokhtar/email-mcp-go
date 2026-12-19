@@ -975,43 +975,6 @@ func TestOtherBackendErrorsDoNotMarkTheAccount(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------- drafts
-
-func TestDraftsNeedLevel3(t *testing.T) {
-	env := newWriteEnv(t)
-	a := env.account(level(account.MailOrganize))
-
-	_, err := env.svc.CreateDraft(env.ctx(), a.ID, mail.Compose{To: []string{"bob@example.com"}, Body: "x"})
-	var perm *PermissionError
-	require.ErrorAs(t, err, &perm)
-	require.Equal(t, account.MailDraft, perm.Decision.Required)
-
-	require.ErrorAs(t, env.svc.DiscardDraft(env.ctx(), a.ID, "d1"), &perm)
-	require.Empty(t, env.backend.saved)
-	require.Empty(t, env.backend.discarded)
-}
-
-func TestCreateAndDiscardDraft(t *testing.T) {
-	env := newWriteEnv(t)
-	a := env.account(level(account.MailDraft))
-	ctx := env.ctx()
-
-	ref, err := env.svc.CreateDraft(ctx, a.ID, mail.Compose{
-		To: []string{"bob@example.com"}, Bcc: []string{"carol@example.com"}, Subject: "Plan", Body: "Draft text",
-	})
-	require.NoError(t, err)
-	require.Equal(t, mail.Ref("draft-1"), ref)
-	require.Len(t, env.backend.saved, 1)
-	saved := env.backend.saved[0]
-	require.Equal(t, "me@example.com", saved.From)
-	require.Contains(t, string(saved.Data), "Bcc: carol@example.com", "a draft keeps its Bcc header")
-	requireEntry(t, env.lastEntry(), "create_draft", audit.OutcomeOK, "")
-
-	require.NoError(t, env.svc.DiscardDraft(ctx, a.ID, ref))
-	require.Equal(t, []mail.Ref{ref}, env.backend.discarded)
-	requireEntry(t, env.lastEntry(), "discard_draft", audit.OutcomeOK, "")
-}
-
 // ---------------------------------------------------------------- trash
 
 func TestTrashNeedsLevel5(t *testing.T) {

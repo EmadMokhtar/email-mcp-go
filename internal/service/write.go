@@ -1,9 +1,9 @@
 package service
 
 // This file holds the write use cases that do not send mail (flags, tags,
-// folders, moves, drafts and Trash), the approvals of the web page, and what
-// every write shares: the confirmation types, the limits, and the audit entry.
-// Sending is in send.go.
+// folders, moves and Trash), the approvals of the web page, and what every write
+// shares: the confirmation types, the limits, and the audit entry. Sending is in
+// send.go, and drafts are in drafts.go.
 
 import (
 	"context"
@@ -721,44 +721,6 @@ func aliasFolder(folders []mail.Folder, alias string) string {
 		}
 	}
 	return ""
-}
-
-// ---------------------------------------------------------------- drafts
-
-// CreateDraft saves a new draft and returns its ref. It needs Mail 3. A reply or
-// a forward reads the original message first. The draft keeps its Bcc header.
-// mime.Build makes it, so a draft follows the same rules as a send: its HTML is
-// cleaned, and text with hidden characters is refused.
-func (s *Service) CreateDraft(ctx context.Context, id account.AccountID, c mail.Compose) (mail.Ref, error) {
-	acc, b, err := s.begin(ctx, id, policy.ActDraft, toolCreateDraft)
-	if err != nil {
-		return "", err
-	}
-	msg, _, err := s.buildMessage(ctx, b, acc.Account, c, true)
-	if err == nil {
-		// A draft can be sent from another mail program, where nothing checks
-		// it, so it cannot hold an address that a send would refuse.
-		err = checkShownAddresses(msg)
-	}
-	if err != nil {
-		s.finish(ctx, acc, toolCreateDraft, 1, nil, "", err)
-		return "", err
-	}
-	ref, err := b.SaveDraft(ctx, msg)
-	s.finish(ctx, acc, toolCreateDraft, 1, nil, "", err)
-	return ref, agentError(err)
-}
-
-// DiscardDraft moves a draft to Trash. It needs Mail 3. The backend refuses a
-// message that is not a draft, and it never deletes mail for good.
-func (s *Service) DiscardDraft(ctx context.Context, id account.AccountID, ref mail.Ref) error {
-	acc, b, err := s.begin(ctx, id, policy.ActDraft, toolDiscardDraft)
-	if err != nil {
-		return err
-	}
-	err = b.DiscardDraft(ctx, ref)
-	s.finish(ctx, acc, toolDiscardDraft, 1, nil, "", err)
-	return agentError(err)
 }
 
 // ---------------------------------------------------------------- confirmations
