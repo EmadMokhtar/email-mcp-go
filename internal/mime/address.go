@@ -30,8 +30,8 @@ const atomMarks = "!#$%&'*+-/=?^_`{|}~"
 // ErrNonASCIILocalPart means that a caller gave a recipient with characters
 // outside ASCII before the @. Such a local part has no ASCII form to show next
 // to it, so a person cannot tell it from a look-alike. An address that a reply
-// takes from the original is not refused (see resolveRecipients). It matches
-// ErrInvalidAddress.
+// takes from the original is not refused (see resolveRecipients), and a new version
+// of a draft may keep it (see replacedRecipients). It matches ErrInvalidAddress.
 var ErrNonASCIILocalPart = fmt.Errorf("%w: the part before the @ has characters outside ASCII, so the user could not tell it from a look-alike", ErrInvalidAddress)
 
 // allowedScriptSets are the sets of scripts that may share one part of a domain

@@ -464,6 +464,7 @@ the file:
 
 - `send.go`, `write.go`, `queue.go` and `approvals.go`: [The send
   flow][t-send];
+- `drafts.go`: [Permissions][t-perm];
 - `service.go`, `read.go` and `principal.go`: [One tool call, step by
   step][t-call];
 - `calls.go`: [Activity log and program log][t-audit];

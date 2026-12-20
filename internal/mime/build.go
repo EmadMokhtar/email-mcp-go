@@ -68,9 +68,15 @@ type BuildContext struct {
 	// Original is the message that a reply answers or a forward sends on. It
 	// must be set for a reply or a forward, and is not used otherwise.
 	Original *mail.Message
-	// OriginalAttachments are the attachments of Original, with their data.
-	// A forward uses them only when Compose.IncludeOriginalAttachments is set.
+	// OriginalAttachments are the attachments of Original, or of Replaces, with
+	// their data. A forward uses them only when
+	// Compose.IncludeOriginalAttachments is set.
 	OriginalAttachments []mail.Attachment
+	// Replaces is the old version of the draft that this message replaces, or
+	// nil. The new version keeps its In-Reply-To and References headers as they
+	// are, it gets the OriginalAttachments, and it may keep a recipient whose local
+	// part is outside ASCII. Build does not use it for a reply or a forward.
+	Replaces *mail.Message
 	// Now is the time for the Date header. The zero time means the clock.
 	Now time.Time
 	// MessageIDDomain is the part after the "@" in the new Message-ID. Empty
@@ -128,7 +134,11 @@ type BuildContext struct {
 // escaped, and the original text in a quoted block. The HTML of the original
 // is never copied.
 //
-// Build returns mail.ErrTooLarge when the attachments, new and forwarded
+// A message that replaces a draft (see BuildContext.Replaces) keeps the
+// In-Reply-To and References headers and the given attachments of the draft.
+// Everything else comes from Compose.
+//
+// Build returns mail.ErrTooLarge when the attachments, new, forwarded and kept
 // together, are over 10 MB. It returns an error that wraps ErrHTMLTooComplex
 // when Compose has HTML that is too complex to clean or to make the text form
 // of. (The HTML of a forwarded original is not an error: the forward then has
@@ -152,7 +162,7 @@ func Build(c mail.Compose, bc BuildContext) (*mail.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	thread := resolveThreading(c, bc.Original)
+	thread := resolveThreading(c, bc)
 	atts, err := collectAttachments(c, bc)
 	if err != nil {
 		return nil, err
@@ -282,25 +292,44 @@ type threading struct {
 	references []string
 }
 
-// resolveThreading makes the threading headers of a reply. Other messages
-// have none. The References are those of the original, then its Message-ID.
-// An ID of the original that has a line break or a NUL is not used: it comes
-// from a third party, and a changed ID would point at another message.
-func resolveThreading(c mail.Compose, original *mail.Message) threading {
-	var t threading
-	if c.ReplyTo == nil {
-		return t
-	}
-	for _, ref := range original.References {
-		if id := usableID(ref); id != "" {
+// resolveThreading makes the threading headers of a reply, and of a message that
+// replaces a draft. Other messages have none.
+//
+// The References of a reply are those of the original, then its Message-ID. A
+// message that replaces a draft has the headers of that draft as they are: it
+// takes the place of the draft in the thread, and the draft itself was never
+// sent. An ID that has a line break or a NUL is not used: it comes from a third
+// party, and a changed ID would point at another message.
+func resolveThreading(c mail.Compose, bc BuildContext) threading {
+	switch {
+	case c.ReplyTo != nil:
+		t := threading{references: usableIDs(bc.Original.References)}
+		if id := usableID(bc.Original.MessageID); id != "" {
+			t.inReplyTo = id
 			t.references = append(t.references, id)
 		}
+		return t
+	case replacesDraft(c, bc):
+		return threading{inReplyTo: usableID(bc.Replaces.InReplyTo), references: usableIDs(bc.Replaces.References)}
+	default:
+		return threading{}
 	}
-	if id := usableID(original.MessageID); id != "" {
-		t.inReplyTo = id
-		t.references = append(t.references, id)
+}
+
+// replacesDraft reports whether Build uses bc.Replaces for the message.
+func replacesDraft(c mail.Compose, bc BuildContext) bool {
+	return bc.Replaces != nil && c.ReplyTo == nil && c.ForwardOf == nil
+}
+
+// usableIDs returns the usable IDs of a References header (see usableID).
+func usableIDs(values []string) []string {
+	var ids []string
+	for _, v := range values {
+		if id := usableID(v); id != "" {
+			ids = append(ids, id)
+		}
 	}
-	return t
+	return ids
 }
 
 // usableID returns the ID of a message ID header value of the original, or an

@@ -191,6 +191,15 @@ func openTest(t *testing.T) *testApp {
 	return &testApp{App: a, dir: dir, keyPath: keyPath, logs: logs, factory: factory}
 }
 
+// recordDraft writes the record of a draft that email-mcp saved.
+func (ta *testApp) recordDraft(t *testing.T, id account.AccountID, ref string) {
+	t.Helper()
+	require.NoError(t, ta.store.PutDraft(context.Background(), &store.DraftRow{
+		Tenant: store.LocalTenantID, Account: id, Ref: ref, MessageID: "<d1@example.com>",
+		Origin: store.DraftOriginAgent, CreatedAt: time.Now(),
+	}))
+}
+
 // addAccount stores an account of the local tenant. The fake factory never
 // connects, so the settings do not matter.
 func (ta *testApp) addAccount(t *testing.T, change ...func(*account.Account)) *account.Account {
@@ -648,9 +657,12 @@ func TestOutboxFailsAMessageThatTheServerRefusesAtTheEndOfData(t *testing.T) {
 func TestSenderDiscardsTheDraftAfterTheSend(t *testing.T) {
 	ta := openTest(t)
 	acct := ta.addAccount(t)
+	ta.recordDraft(t, acct.ID, "draft-ref-1")
 
 	require.NoError(t, ta.sender(context.Background(), store.LocalTenantID, acct.ID, testMessage(), "draft-ref-1"))
 	require.Equal(t, []mail.Ref{"draft-ref-1"}, ta.factory.backend.discardedRefs())
+	_, err := ta.store.GetDraft(context.Background(), store.LocalTenantID, acct.ID, "draft-ref-1")
+	require.ErrorIs(t, err, store.ErrNotFound, "the draft is gone, so its record goes too")
 
 	// Without a draft, nothing is discarded.
 	require.NoError(t, ta.sender(context.Background(), store.LocalTenantID, acct.ID, testMessage(), ""))
@@ -667,6 +679,7 @@ func TestSenderDiscardErrorDoesNotChangeTheResult(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ta := openTest(t)
 			acct := ta.addAccount(t)
+			ta.recordDraft(t, acct.ID, "draft-ref-secret")
 			ta.factory.backend.discardErr = discardErr
 
 			err := ta.sender(context.Background(), store.LocalTenantID, acct.ID, testMessage(), "draft-ref-secret")
@@ -676,6 +689,8 @@ func TestSenderDiscardErrorDoesNotChangeTheResult(t *testing.T) {
 			require.Contains(t, logs, "draft_discard_failed")
 			require.NotContains(t, logs, "draft-ref-secret", "the log never has the ref")
 			require.NotContains(t, logs, "secret-subject", "the log never has the text of the error")
+			_, err = ta.store.GetDraft(context.Background(), store.LocalTenantID, acct.ID, "draft-ref-secret")
+			require.NoError(t, err, "the draft is still there, and so is its record")
 		})
 	}
 }

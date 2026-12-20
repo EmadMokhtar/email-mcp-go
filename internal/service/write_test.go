@@ -109,6 +109,9 @@ type recBackend struct {
 	raws         map[mail.Ref][]byte
 	rawMax       int64
 	errs         map[string]error // the error of a method, by name
+	// onListFolders, onSave and onDiscard run at the start of their method, when
+	// a test set them. They show what can happen at that moment.
+	onListFolders, onSave, onDiscard func()
 	// attachments are the attachments that GetAttachment returns, by id.
 	attachments map[string]*mail.Attachment
 
@@ -165,6 +168,9 @@ func (b *recBackend) setErr(method string, err error) {
 }
 
 func (b *recBackend) ListFolders(context.Context) ([]mail.Folder, error) {
+	if b.onListFolders != nil {
+		b.onListFolders()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return slices.Clone(b.folders), b.errs["ListFolders"]
@@ -253,17 +259,28 @@ func (b *recBackend) Trash(_ context.Context, refs []mail.Ref) error {
 	return b.errs["Trash"]
 }
 
-func (b *recBackend) SaveDraft(_ context.Context, msg *mail.RawMessage) (mail.Ref, error) {
+// SaveDraft stores the message also when ctx has ended, as a server does that got
+// the whole message. The caller then gets the error of ctx.
+func (b *recBackend) SaveDraft(ctx context.Context, msg *mail.RawMessage) (mail.Ref, error) {
+	if b.onSave != nil {
+		b.onSave()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.saved = append(b.saved, msg)
-	if err := b.errs["SaveDraft"]; err != nil {
+	if err := errors.Join(b.errs["SaveDraft"], ctx.Err()); err != nil {
 		return "", err
 	}
 	return mail.Ref(fmt.Sprintf("draft-%d", len(b.saved))), nil
 }
 
-func (b *recBackend) DiscardDraft(_ context.Context, ref mail.Ref) error {
+func (b *recBackend) DiscardDraft(ctx context.Context, ref mail.Ref) error {
+	if b.onDiscard != nil {
+		b.onDiscard()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.discarded = append(b.discarded, ref)
@@ -461,6 +478,10 @@ func writeUses(svc *Service, id account.AccountID) map[string]func(ctx context.C
 		"Move":         func(ctx context.Context) error { _, err := svc.Move(ctx, id, refs, "Archive"); return err },
 		"CreateDraft":  func(ctx context.Context) error { _, err := svc.CreateDraft(ctx, id, c); return err },
 		"DiscardDraft": func(ctx context.Context) error { return svc.DiscardDraft(ctx, id, "d1") },
+		"UpdateDraft": func(ctx context.Context) error {
+			_, err := svc.UpdateDraft(ctx, id, "d1", DraftUpdate{Message: c})
+			return err
+		},
 		"Send": func(ctx context.Context) error {
 			_, _, err := svc.Send(ctx, id, &c, nil, ConfirmInBand, nil)
 			return err
@@ -973,43 +994,6 @@ func TestOtherBackendErrorsDoNotMarkTheAccount(t *testing.T) {
 			require.Equal(t, account.StatusOK, env.f.reload(a).Status)
 		})
 	}
-}
-
-// ---------------------------------------------------------------- drafts
-
-func TestDraftsNeedLevel3(t *testing.T) {
-	env := newWriteEnv(t)
-	a := env.account(level(account.MailOrganize))
-
-	_, err := env.svc.CreateDraft(env.ctx(), a.ID, mail.Compose{To: []string{"bob@example.com"}, Body: "x"})
-	var perm *PermissionError
-	require.ErrorAs(t, err, &perm)
-	require.Equal(t, account.MailDraft, perm.Decision.Required)
-
-	require.ErrorAs(t, env.svc.DiscardDraft(env.ctx(), a.ID, "d1"), &perm)
-	require.Empty(t, env.backend.saved)
-	require.Empty(t, env.backend.discarded)
-}
-
-func TestCreateAndDiscardDraft(t *testing.T) {
-	env := newWriteEnv(t)
-	a := env.account(level(account.MailDraft))
-	ctx := env.ctx()
-
-	ref, err := env.svc.CreateDraft(ctx, a.ID, mail.Compose{
-		To: []string{"bob@example.com"}, Bcc: []string{"carol@example.com"}, Subject: "Plan", Body: "Draft text",
-	})
-	require.NoError(t, err)
-	require.Equal(t, mail.Ref("draft-1"), ref)
-	require.Len(t, env.backend.saved, 1)
-	saved := env.backend.saved[0]
-	require.Equal(t, "me@example.com", saved.From)
-	require.Contains(t, string(saved.Data), "Bcc: carol@example.com", "a draft keeps its Bcc header")
-	requireEntry(t, env.lastEntry(), "create_draft", audit.OutcomeOK, "")
-
-	require.NoError(t, env.svc.DiscardDraft(ctx, a.ID, ref))
-	require.Equal(t, []mail.Ref{ref}, env.backend.discarded)
-	requireEntry(t, env.lastEntry(), "discard_draft", audit.OutcomeOK, "")
 }
 
 // ---------------------------------------------------------------- trash

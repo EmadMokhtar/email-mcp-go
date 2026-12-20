@@ -34,6 +34,7 @@ const (
 	toolMoveMessages      = "move_messages"
 	toolCreateDraft       = "create_draft"
 	toolDiscardDraft      = "discard_draft"
+	toolUpdateDraft       = "update_draft"
 	toolSendMessage       = "send_message"
 	toolCancelSend        = "cancel_send"
 	toolTrashMessages     = "trash_messages"
@@ -64,19 +65,25 @@ type ReplyIn struct {
 	All bool   `json:"all,omitempty" jsonschema:"true to reply to all: every original recipient except the user."`
 }
 
+// MessageIn holds the fields that create_draft, send_message and update_draft
+// share.
+type MessageIn struct {
+	To          []string       `json:"to,omitempty" jsonschema:"Recipient addresses."`
+	Cc          []string       `json:"cc,omitempty" jsonschema:"Copy addresses."`
+	Bcc         []string       `json:"bcc,omitempty" jsonschema:"Blind copy addresses. The other recipients do not see them."`
+	Subject     string         `json:"subject,omitempty"`
+	Body        string         `json:"body,omitempty" jsonschema:"The plain text body. For formatting (headings, bold, lists, tables, links), give html_body instead. Give body or html_body, not both. A character that a reader cannot see is refused."`
+	HTMLBody    string         `json:"html_body,omitempty" jsonschema:"An HTML body instead of body. The text part is made from it. Only text, headings, lists, tables and http, https or mailto links go out: styles, images, comments, other attributes and hidden text are removed. A link keeps its url only when the text part shows the whole url. A url with a long part is cut there, so the link goes out as text only: a path over 64 characters, a query over 31, a host over 64 or a user name over 32, where each byte of a character that is not ASCII counts as 3."`
+	Attachments []AttachmentIn `json:"attachments,omitempty" jsonschema:"Files to attach, as base64 data. At most 10 MB together. File paths are not accepted."`
+}
+
 // ComposeIn is a message to write. It mirrors mail.Compose. create_draft and
 // send_message share it.
 type ComposeIn struct {
-	To                         []string       `json:"to,omitempty" jsonschema:"Recipient addresses."`
-	Cc                         []string       `json:"cc,omitempty" jsonschema:"Copy addresses."`
-	Bcc                        []string       `json:"bcc,omitempty" jsonschema:"Blind copy addresses. The other recipients do not see them."`
-	Subject                    string         `json:"subject,omitempty"`
-	Body                       string         `json:"body,omitempty" jsonschema:"The plain text body. For formatting (headings, bold, lists, tables, links), give html_body instead. Give body or html_body, not both. A character that a reader cannot see is refused."`
-	HTMLBody                   string         `json:"html_body,omitempty" jsonschema:"An HTML body instead of body. The text part is made from it. Only text, headings, lists, tables and http, https or mailto links go out: styles, images, comments, other attributes and hidden text are removed. A link keeps its url only when the text part shows the whole url. A url with a long part is cut there, so the link goes out as text only: a path over 64 characters, a query over 31, a host over 64 or a user name over 32, where each byte of a character that is not ASCII counts as 3."`
-	ReplyTo                    *ReplyIn       `json:"reply_to,omitempty" jsonschema:"Make the message a reply to this message."`
-	ForwardOf                  string         `json:"forward_of,omitempty" jsonschema:"Ref of a message to forward."`
-	IncludeOriginalAttachments bool           `json:"include_original_attachments,omitempty" jsonschema:"With forward_of: send the attachments of the original too."`
-	Attachments                []AttachmentIn `json:"attachments,omitempty" jsonschema:"Files to attach, as base64 data. At most 10 MB together. File paths are not accepted."`
+	MessageIn
+	ReplyTo                    *ReplyIn `json:"reply_to,omitempty" jsonschema:"Make the message a reply to this message."`
+	ForwardOf                  string   `json:"forward_of,omitempty" jsonschema:"Ref of a message to forward."`
+	IncludeOriginalAttachments bool     `json:"include_original_attachments,omitempty" jsonschema:"With forward_of: send the attachments of the original too."`
 }
 
 type setFlagsInput struct {
@@ -118,6 +125,15 @@ type draftInput struct {
 type discardInput struct {
 	Account string `json:"account" jsonschema:"Account id from list_accounts."`
 	Ref     string `json:"ref" jsonschema:"Ref of the draft. Pass it back unchanged."`
+}
+
+// updateDraftInput has no reply_to and no forward_of: the new version keeps the
+// thread of the old one.
+type updateDraftInput struct {
+	Account string `json:"account" jsonschema:"Account id from list_accounts."`
+	Ref     string `json:"ref" jsonschema:"Ref of the draft to replace. Pass it back unchanged."`
+	MessageIn
+	KeepAttachments bool `json:"keep_attachments,omitempty" jsonschema:"true to keep every attachment of the old version. Files in attachments are added to them."`
 }
 
 type sendInput struct {
@@ -162,6 +178,14 @@ type MoveOut struct {
 // DraftOut is the result of create_draft.
 type DraftOut struct {
 	Ref string `json:"ref" jsonschema:"Ref of the saved draft. Pass it to send_message as draft_ref, or to discard_draft."`
+}
+
+// UpdateDraftOut is the result of update_draft.
+type UpdateDraftOut struct {
+	Status string `json:"status" jsonschema:"done"`
+	Ref    string `json:"ref" jsonschema:"Ref of the new version. The old ref no longer works."`
+	// Dropped holds fixed codes of the service, and no text of the message.
+	Dropped []string `json:"dropped" jsonschema:"What the old version had and the new version does not: to, cc, bcc, subject, text (the end of the old body is gone), attachments, formatting. If you did not mean to remove it, call update_draft again with the new ref and every field. The old version is in Trash, so search the folder @trash to read it again."`
 }
 
 // DiscardOut is the result of discard_draft.
@@ -257,9 +281,22 @@ func registerWriteTools(srv *mcp.Server, d *deps) {
 		Name: toolCreateDraft,
 		Description: "Save a new draft: a new message, a reply (reply_to) or a forward (forward_of). " +
 			"For a formatted message, give html_body instead of body. " +
-			"Attachments are base64 data, never file paths, at most 10 MB together. Returns the ref of the draft. Needs Mail 3 (draft).",
+			"Attachments are base64 data, never file paths, at most 10 MB together. " +
+			"To change a saved draft, use update_draft, not a new create_draft. " +
+			"Returns the ref of the draft. Needs Mail 3 (draft).",
 		Annotations: writeHints(false, false, false),
 	}, d.createDraft)
+	addTool(srv, d, &mcp.Tool{
+		Name: toolUpdateDraft,
+		Description: "Replace a saved draft with a new version, and move the old version to Trash. Returns the new ref. " +
+			"Use it to change a draft, for example to fill in placeholders. " +
+			"It replaces the whole draft: read it with get_message first, and pass back everything that must stay (bcc_emails as bcc, " +
+			"and each address of invalid_addresses in its field). While truncated is true, read on with next_offset: " +
+			"a body that you pass back in part loses the rest. " +
+			"For a formatted draft, read it with body_format html and give html_body. A reply stays in its thread. " +
+			"Only a draft that email-mcp saved: a draft that the user wrote, or changed in a mail program, is refused. Needs Mail 3 (draft).",
+		Annotations: writeHints(false, false, false),
+	}, d.updateDraft)
 	addTool(srv, d, &mcp.Tool{
 		Name:        toolDiscardDraft,
 		Description: "Move a draft to Trash. Only a draft. Needs Mail 3 (draft).",
@@ -390,6 +427,20 @@ func (d *deps) createDraft(ctx context.Context, _ *mcp.CallToolRequest, in draft
 	return success(DraftOut{Ref: string(ref)})
 }
 
+func (d *deps) updateDraft(ctx context.Context, _ *mcp.CallToolRequest, in updateDraftInput) (*mcp.CallToolResult, UpdateDraftOut, error) {
+	c, err := in.message()
+	if err != nil {
+		return nil, UpdateDraftOut{}, err
+	}
+	res, err := d.svc.UpdateDraft(ctx, account.AccountID(in.Account), mail.Ref(in.Ref), service.DraftUpdate{
+		Message: c, KeepAttachments: in.KeepAttachments,
+	})
+	if err != nil {
+		return nil, UpdateDraftOut{}, err
+	}
+	return success(UpdateDraftOut{Status: res.Status, Ref: string(res.Ref), Dropped: res.Dropped})
+}
+
 func (d *deps) discardDraft(ctx context.Context, _ *mcp.CallToolRequest, in discardInput) (*mcp.CallToolResult, DiscardOut, error) {
 	if err := d.svc.DiscardDraft(ctx, account.AccountID(in.Account), mail.Ref(in.Ref)); err != nil {
 		return nil, DiscardOut{}, err
@@ -404,18 +455,32 @@ func (in ComposeIn) isEmpty() bool {
 		len(in.Attachments) == 0
 }
 
-// toCompose turns the input into a mail.Compose. It decodes the attachments
-// (see decodeAttachments). A reply needs the ref of the original.
-func (in ComposeIn) toCompose() (mail.Compose, error) {
-	c := mail.Compose{
-		To:                         in.To,
-		Cc:                         in.Cc,
-		Bcc:                        in.Bcc,
-		Subject:                    in.Subject,
-		Body:                       in.Body,
-		HTMLBody:                   in.HTMLBody,
-		IncludeOriginalAttachments: in.IncludeOriginalAttachments,
+// message turns the shared fields into a mail.Compose. It decodes the attachments
+// (see decodeAttachments).
+func (in MessageIn) message() (mail.Compose, error) {
+	atts, err := decodeAttachments(in.Attachments)
+	if err != nil {
+		return mail.Compose{}, err
 	}
+	return mail.Compose{
+		To:          in.To,
+		Cc:          in.Cc,
+		Bcc:         in.Bcc,
+		Subject:     in.Subject,
+		Body:        in.Body,
+		HTMLBody:    in.HTMLBody,
+		Attachments: atts,
+	}, nil
+}
+
+// toCompose turns the input into a mail.Compose. A reply needs the ref of the
+// original.
+func (in ComposeIn) toCompose() (mail.Compose, error) {
+	c, err := in.message()
+	if err != nil {
+		return mail.Compose{}, err
+	}
+	c.IncludeOriginalAttachments = in.IncludeOriginalAttachments
 	if in.ReplyTo != nil {
 		if in.ReplyTo.Ref == "" {
 			return mail.Compose{}, &argError{arg: "reply_to.ref", hint: "Give the ref of the message to answer."}
@@ -426,11 +491,6 @@ func (in ComposeIn) toCompose() (mail.Compose, error) {
 		ref := mail.Ref(in.ForwardOf)
 		c.ForwardOf = &ref
 	}
-	atts, err := decodeAttachments(in.Attachments)
-	if err != nil {
-		return mail.Compose{}, err
-	}
-	c.Attachments = atts
 	return c, nil
 }
 

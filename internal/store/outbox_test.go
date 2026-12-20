@@ -720,3 +720,56 @@ func TestIsBusy(t *testing.T) {
 	require.False(t, IsBusy(ErrNotFound))
 	require.False(t, IsBusy(context.Canceled))
 }
+
+// An update of a draft and a send of the same draft can run at the same time. Only
+// one of them may go on, or the old text goes out and the new version stays in the
+// Drafts folder.
+func TestMarkDraftReplacedAndTheOutboxExcludeEachOther(t *testing.T) {
+	ctx := context.Background()
+	s, acct := newOutboxStore(t)
+	require.NoError(t, s.CreateAccount(ctx, testAccount(LocalTenantID, "acct2", outboxStart)))
+	for _, d := range []*DraftRow{
+		testDraft(LocalTenantID, acct, "d1"), testDraft(LocalTenantID, acct, "d2"), testDraft(LocalTenantID, "acct2", "d1"),
+	} {
+		require.NoError(t, s.PutDraft(ctx, d))
+	}
+	mark := func(a account.AccountID, ref string) error { return s.MarkDraftReplaced(ctx, LocalTenantID, a, ref) }
+	item := func(id, ref string) *OutboxRow {
+		row := outboxItem(id, acct, outboxStart)
+		row.DraftRef = ref
+		return row
+	}
+	replaced := func(ref string) bool {
+		t.Helper()
+		row, err := s.GetDraft(ctx, LocalTenantID, acct, ref)
+		require.NoError(t, err)
+		return row.Replaced
+	}
+
+	createOutbox(t, s, item("i1", "d1"))
+	require.ErrorIs(t, mark(acct, "d1"), ErrDraftQueued, "queued")
+	require.False(t, replaced("d1"))
+	require.NoError(t, mark("acct2", "d1"), "the same ref in another account")
+
+	_, err := s.ClaimOutbox(ctx, LocalTenantID, "i1", outboxStart)
+	require.NoError(t, err)
+	require.ErrorIs(t, mark(acct, "d1"), ErrDraftQueued, "sending")
+	require.NoError(t, s.FinishOutboxSent(ctx, LocalTenantID, "i1", outboxStart))
+	require.NoError(t, mark(acct, "d1"), "sent")
+
+	require.NoError(t, mark(acct, "d2"), "another draft is not in the outbox")
+	require.True(t, replaced("d2"))
+	require.NoError(t, mark(acct, "d2"), "a second mark is no error")
+	require.ErrorIs(t, s.CreateOutbox(ctx, item("i2", "d2"), []byte("sealed"), 1), ErrDraftReplaced)
+	require.ErrorIs(t, s.CreateOutboxSending(ctx, item("i3", "d2"), []byte("sealed"), 1, outboxStart), ErrDraftReplaced)
+	for _, id := range []string{"i2", "i3"} {
+		_, err := s.GetOutbox(ctx, LocalTenantID, id)
+		require.ErrorIs(t, err, ErrNotFound, "nothing was stored")
+	}
+
+	require.NoError(t, s.UnmarkDraftReplaced(ctx, LocalTenantID, acct, "d2"))
+	require.False(t, replaced("d2"))
+	createOutbox(t, s, item("i4", "d2"))
+	createOutbox(t, s, item("i5", "d9")) // a draft of the user has no record
+	require.ErrorIs(t, mark(acct, "d9"), ErrNotFound)
+}

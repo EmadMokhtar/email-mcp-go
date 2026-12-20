@@ -57,7 +57,9 @@ purpose.
    sees before they say yes) with `mime.Build`. A reply or a forward reads the
    original message first. A draft is read with `GetRaw` (at most 25 MiB,
    `maxDraftBytes`) and `mime.FromDraft`, after `buildSend` has checked that it
-   has the draft state and is from the address of the account. The payload is at
+   has the draft state and is from the address of the account. `buildSend` also
+   refuses a draft that `update_draft` has replaced (`ErrDraftReplaced`), and
+   the outbox checks this again when it gets the message. The payload is at
    most 15 MiB (`maxSendPayloadBytes`), because it waits in the database until
    the person answers. A MiB (mebibyte) is 1,048,576 bytes.
 3. **Limits that no wait can fix.** `checkSendLimits` refuses, with `ErrLimit`,

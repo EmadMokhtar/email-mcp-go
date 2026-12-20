@@ -8,6 +8,7 @@ code_areas:
   - internal/mime/
   - internal/outbox/
   - internal/provider/imapsmtp/
+  - internal/service/drafts.go
   - internal/service/write.go
 ---
 
@@ -48,6 +49,21 @@ tool is one action that the agent can call, such as `get_message`.
 - After a send of a saved draft, email-mcp tries to move the draft to the Trash.
   If that move does not work, the message is still sent, and the draft stays
   where it was.
+- `update_draft` changes only a draft that email-mcp saved. It refuses:
+  - a draft that you wrote, or that you edited in your mail program;
+  - a draft that an older version of email-mcp saved, before `update_draft`
+    existed;
+  - a draft on a mail server that gives a saved draft another Message-ID (the id
+    that a message has in its header). email-mcp then cannot tell that the draft
+    is its own.
+- Two changes of the same draft at the same moment can leave two new versions in
+  the Drafts folder. The agent then gets an error that says so.
+- `update_draft` saves the new version first, and then moves the old version to
+  the Trash. If that move does not work, you have both versions in the Drafts
+  folder, and the agent gets the reference of the new one.
+- `update_draft` tells the agent that the end of the text is gone only when the
+  new text is at least 100 characters shorter. It does not notice a part that is
+  missing in the middle. The old version is in the Trash.
 
 ## What the mail server needs
 
@@ -59,12 +75,14 @@ an optional feature that a mail server can offer.
 - A move (`move_messages`, `trash_messages` and `discard_draft`) needs the IMAP
   extension MOVE (it moves a message in one step) or UIDPLUS (it lets a client
   remove only the messages that it copied). Without both, the move fails and
-  changes nothing. With MOVE but without UIDPLUS, the mail moves, but the tool
-  may say that it does not know the new references of the messages (the ids
-  that the agent uses to find a message).
-- `trash_messages` and `discard_draft` need a Trash folder that email-mcp can
-  find on the server. If it finds none, they fail. Then move the mail to the
-  Trash in your mail program.
+  changes nothing. `update_draft` needs the same for the old version of the
+  draft. Without both, the new version is saved and the old version stays. With
+  MOVE but without UIDPLUS, the mail moves, but the tool may say that it does
+  not know the new references of the messages (the ids that the agent uses to
+  find a message).
+- `trash_messages`, `discard_draft` and `update_draft` need a Trash folder that
+  email-mcp can find on the server. If it finds none, they fail and change
+  nothing. Then move the mail to the Trash in your mail program.
 - `list_tags` and `tag_messages` work only when the server lets mail clients
   make new tags (IMAP keywords: labels that the server keeps on a message).
 - An address with characters outside ASCII, yours or a recipient's, needs the

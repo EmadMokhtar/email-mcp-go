@@ -83,10 +83,11 @@ message. **Confirm deletes** asks you before the agent moves mail to the Trash
   not recognize every Trash folder. The web page names level 5 **Delete**. It
   moves mail to the Trash, and it never deletes mail for good. The exceptions
   are drafts. At level 3 `discard_draft` moves a draft to the Trash without a
-  question. When the agent sends a saved draft (`send_message` with
+  question, and `update_draft` moves the old version of a draft there when it
+  saves a new version. When the agent sends a saved draft (`send_message` with
   `draft_ref`, the reference of the draft), email-mcp moves that draft to the
-  Trash after the mail server takes the message (level 4 is enough). Neither
-  counts toward the daily Trash limit (the most messages that the agent may
+  Trash after the mail server takes the message (level 4 is enough). None of
+  them counts toward the daily Trash limit (the most messages that the agent may
   move to the Trash in one day).
 
 See [Permission levels](/manual/daily-use/permission-levels/) for the full

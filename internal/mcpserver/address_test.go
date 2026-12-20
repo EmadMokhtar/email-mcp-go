@@ -173,6 +173,27 @@ func TestInvalidAddressesAreCapped(t *testing.T) {
 	require.Len(t, contentOf(out)["invalid_addresses"], 50)
 }
 
+// The agent must pass back every address of a draft that it changes. The addresses
+// of a draft come from the user or from the agent, and not from a sender.
+func TestRecipientListsOfADraftAreNotCapped(t *testing.T) {
+	to := manyAddresses(70, "to.example")
+	for i := range 60 {
+		to = append(to, mail.Address{Email: fmt.Sprintf("\u0430%d@example.com", i)})
+	}
+	s := mail.Summary{Ref: "r", Draft: true, From: mail.Address{Email: "me@example.com"}, To: to}
+	e := newEnv(t, envOptions{backends: &countingFactory{backend: addressBackend(s, manyAddresses(55, "cc.example"), nil)}})
+	a := e.offlineAccount()
+
+	res := e.call("get_message", map[string]any{"account": string(a.ID), "ref": "r"})
+
+	require.False(t, res.IsError, textOf(t, res))
+	out := structured(t, res)
+	require.Len(t, out["to_emails"], 70)
+	require.Len(t, out["cc_emails"], 55)
+	require.Len(t, contentOf(out)["invalid_addresses"], 60)
+	require.Equal(t, float64(0), out["truncated_recipients"])
+}
+
 // The check runs on the real value. Without a hidden character the text is
 // another address, so a value with one is never shown as a clean address: not
 // outside the wrapper, and not inside it.

@@ -61,7 +61,9 @@ const outboxColumns = `tenant_id, id, account_id, status, send_after, next_attem
 // sent time of the row are ignored.
 //
 // It fails if the tenant has no account with this id, if the tenant already has
-// an item with the same id, or if the message is empty.
+// an item with the same id, or if the message is empty. It returns
+// ErrDraftReplaced, and adds nothing, when an update has replaced the draft of the
+// row (see MarkDraftReplaced).
 func (s *Store) CreateOutbox(ctx context.Context, row *OutboxRow, sealed []byte, keyVersion int) error {
 	return s.createOutbox(ctx, row, sealed, keyVersion, outboxQueued, sql.NullInt64{})
 }
@@ -94,15 +96,27 @@ func (s *Store) createOutbox(ctx context.Context, row *OutboxRow, sealed []byte,
 	if len(sealed) == 0 {
 		return errors.New("store: create outbox item: the message is empty")
 	}
-	_, err := s.db.ExecContext(ctx,
+	// The check of the draft and the insert are one statement (see
+	// MarkDraftReplaced).
+	result, err := s.db.ExecContext(ctx,
 		`INSERT INTO outbox (tenant_id, id, account_id, status, send_after, next_attempt_at, attempts,
 			error_text, message, key_version, draft_ref, created_at, claimed_at)
-		VALUES (?, ?, ?, ?, ?, ?, 0, '', ?, ?, NULLIF(?, ''), ?, ?)`,
+		SELECT ?, ?, ?, ?, ?, ?, 0, '', ?, ?, NULLIF(?, ''), ?, ?
+		WHERE NOT EXISTS (
+			SELECT 1 FROM drafts WHERE tenant_id = ? AND account_id = ? AND ref = ? AND replaced = 1)`,
 		string(row.Tenant), row.ID, string(row.Account), status,
 		row.SendAfter.UnixMilli(), row.NextAttemptAt.UnixMilli(),
-		sealed, keyVersion, row.DraftRef, row.CreatedAt.UnixMilli(), claimedAt)
+		sealed, keyVersion, row.DraftRef, row.CreatedAt.UnixMilli(), claimedAt,
+		string(row.Tenant), string(row.Account), row.DraftRef)
 	if err != nil {
 		return fmt.Errorf("store: create outbox item: %w", err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("store: create outbox item: %w", err)
+	}
+	if n == 0 {
+		return ErrDraftReplaced
 	}
 	return nil
 }

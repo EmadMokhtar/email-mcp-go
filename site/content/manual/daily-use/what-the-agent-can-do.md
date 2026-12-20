@@ -6,6 +6,7 @@ code_areas:
   - internal/mcpserver/read_tools.go
   - internal/mcpserver/write_tools.go
   - internal/mcpserver/shape.go
+  - internal/service/drafts.go
   - internal/mime/
   - internal/provider/imapsmtp/
 ---
@@ -38,7 +39,7 @@ means that the tool needs no level. email-mcp reads and writes mail over IMAP
 | `get_send_status` | 1 | Shows whether a send is queued, sent, failed, or waiting for approval. See the details below. |
 | `set_flags`, `tag_messages`, `move_messages` | 2 | Marks as read or unread, flags (marks on a message), tags and moves messages. `move_messages` never moves mail to a Trash folder (the folder of deleted mail) that email-mcp recognizes, or to a folder inside it, at any level: use `trash_messages` (level 5). Mail servers differ, so email-mcp may not recognize every Trash folder. When it matters, look in your Trash yourself. |
 | `create_folder`, `create_tag` | 2 | Makes a folder or a tag. There is no tool that deletes a folder. `create_folder` never makes a folder inside the Trash. |
-| `create_draft`, `discard_draft` | 3 | Writes a draft (a message that is saved but not sent), or moves a draft to the Trash. |
+| `create_draft`, `update_draft`, `discard_draft` | 3 | Writes a draft (a message that is saved but not sent), replaces a draft that email-mcp saved with a new version, or moves a draft to the Trash. See the details below. |
 | `send_message`, `cancel_send` | 4 | Sends a new message, a reply or a forward, and cancels a send during its undo window, or a send that waits for approval. |
 | `trash_messages` | 5 | Moves messages to the Trash. It never deletes mail for good. |
 
@@ -46,16 +47,17 @@ A MiB (mebibyte) is 1,048,576 bytes, so 10 MiB is 10 times 1,048,576 bytes.
 `get_attachment` returns one attachment of at most 10 MiB. A message that the
 agent sends can hold at most 10 MiB of attachments in all (after base64
 decoding: base64 is a way to write bytes as text). The same limit holds for the
-attachments of a draft that the agent writes with `create_draft`. The agent can
+attachments of a draft that the agent writes with `create_draft` or
+`update_draft`. The agent can
 also send a saved draft with `send_message` and `draft_ref` (the reference of
 the draft). Such a draft has another limit. email-mcp refuses it when the whole
 draft, as the mail server stores it, is larger than 25 MiB. The texts that
 email-mcp gives to the agent say "10 MB" (MB: megabyte, 1,000,000 bytes), but
 the limit in the program is 10 MiB.
 
-`trash_messages` and `discard_draft` need a Trash folder that email-mcp can find
-on the server. If it finds none, they fail. Then move the mail to the Trash in
-your mail program. The page [Known
+`trash_messages`, `discard_draft` and `update_draft` need a Trash folder that
+email-mcp can find on the server. If it finds none, they fail. Then move the
+mail to the Trash in your mail program. The page [Known
 limitations](/manual/reference/known-limitations/#what-the-mail-server-needs)
 lists what else the mail server needs.
 
@@ -77,11 +79,32 @@ lists what else the mail server needs.
   are read and a part that cannot be read is left out, and `text_left_out` is
   then true. A text part with a file name is an attachment, unless the message
   has no other body. `get_attachment` reads only the attachments that
-  `get_message` lists, not the body.
-- **`create_draft` and `send_message`:** The body is plain text (`body`) or
-  HTML (`html_body`), not both. To get a formatted draft or message, ask the
-  agent to use HTML. With HTML, the message has an HTML part and a plain text
-  part that email-mcp makes from it.
+  `get_message` lists, not the body. For a draft, `get_message` also returns the
+  Bcc addresses (blind carbon copy: the people who get a copy, while the other
+  recipients do not see them). It never returns them for another message.
+- **`update_draft`:** Use it when you want a change in a draft that the agent
+  wrote, for example to fill in placeholders such as `[NAME]`. Ask in normal
+  words.
+  - It replaces the whole draft, so the Drafts folder keeps one draft. The old
+    version goes to the Trash, and you can get it back from there.
+  - It changes only a draft that email-mcp saved, and that nobody changed since.
+    It refuses a draft that you wrote, or that you edited in your mail program.
+    Then make the change yourself.
+  - It also refuses a draft whose send waits in its undo window (the time before
+    a send goes out). The agent must cancel the send first.
+  - A reply stays in its conversation. The attachments stay when the agent asks
+    for it.
+  - The agent must pass back every other part that must stay. The result lists
+    under `dropped` what the new version no longer has: recipients, the subject,
+    the end of the text, attachments or the formatting. The agent can then
+    correct it. The old version is in the Trash, so no text is lost.
+  - The change does not stop halfway when you cancel it. So the Drafts folder
+    does not get two versions.
+  - After the change, email-mcp does not send the old version any more.
+- **`create_draft`, `update_draft` and `send_message`:** The body is plain text
+  (`body`) or HTML (`html_body`), not both. To get a formatted draft or message,
+  ask the agent to use HTML. With HTML, the message has an HTML part and a plain
+  text part that email-mcp makes from it.
   - Headings, paragraphs, bold, italic, underline, lists, tables, quotes, code
     and links stay.
   - Styles (colors, fonts and sizes), images, comments and hidden text are
@@ -135,7 +158,8 @@ also a real one with characters outside ASCII, moves into the marked content
 that cannot be seen shows there as the replacement character (U+FFFD: a sign
 that stands for a character that cannot be shown), so such an address never
 reads as a clean one. A header with more than 50 addresses is cut, and
-`truncated_recipients` says how many are left out. A reply by `ref` still
+`truncated_recipients` says how many are left out. `get_message` does not cut
+the addresses of a draft. A reply by `ref` still
 reaches a real address with characters outside ASCII. A reply to an address
 with a hidden character is refused, because the user could not see the exact
 address.

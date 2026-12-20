@@ -20,6 +20,7 @@ import (
 // Fixed codes for the log of the sender.
 const (
 	codeDraftDiscardFailed  = "draft_discard_failed"
+	codeDraftForgetFailed   = "draft_forget_failed"
 	codeDraftNotADraft      = "not_a_draft"
 	codeDraftOther          = "other"
 	codeNeedsReauthSet      = "needs_reauth_set"
@@ -31,15 +32,17 @@ const (
 // longer allows. It is fixed, and the outbox shows it to the user.
 const errTextLevelTooLow = "the level of the account no longer allows sending"
 
-// statusTimeout is the time that the write of the account status gets after a
-// refused login. It runs even when the send has run out of time.
+// statusTimeout is the time that a write to the store gets after a send: the
+// account status after a refused login, and the record of a sent draft. The write
+// runs even when the send has run out of time.
 const statusTimeout = 30 * time.Second
 
-// accountReader reads one account and marks it for a reconnect. *store.Store
-// implements it.
+// accountReader reads one account and marks it for a reconnect. It also deletes
+// the record of a draft that was sent. *store.Store implements it.
 type accountReader interface {
 	GetAccount(ctx context.Context, tenant account.TenantID, id account.AccountID) (*account.Account, error)
 	MarkNeedsReauth(ctx context.Context, tenant account.TenantID, id account.AccountID, credentialsVersion int) (bool, error)
+	DeleteDraft(ctx context.Context, tenant account.TenantID, acct account.AccountID, ref string) error
 }
 
 // newSender returns the Sender of the outbox. It loads the account, gets its
@@ -56,7 +59,7 @@ type accountReader interface {
 // After a send that the server accepted, it moves the draft that the message
 // was made from (if any) to Trash. A failed discard is logged with a fixed code
 // and changes nothing: the message was sent, and an error would make the outbox
-// send it again.
+// send it again. After a discard that worked, it deletes the record of the draft.
 //
 // The outbox retries every error that is not permanent, so the sender marks as
 // permanent each error after which a retry could send the message twice, or
@@ -98,9 +101,23 @@ func newSender(accounts accountReader, backends service.BackendFactory, log *slo
 			if err := b.DiscardDraft(ctx, draft); err != nil {
 				log.Warn("outbox: the draft was not moved to Trash after the send",
 					"code", codeDraftDiscardFailed, "reason", discardReason(err), "error_types", errtype.Chain(err))
+				return nil
 			}
+			forgetDraft(ctx, accounts, a, draft, log)
 		}
 		return nil
+	}
+}
+
+// forgetDraft deletes the record of a draft that was sent and moved to Trash. A
+// failure is logged with a fixed code and changes nothing: a record without its
+// draft does no harm.
+func forgetDraft(ctx context.Context, accounts accountReader, a *account.Account, draft mail.Ref, log *slog.Logger) {
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
+	defer cancel()
+	if err := accounts.DeleteDraft(wctx, a.TenantID, a.ID, string(draft)); err != nil {
+		log.Warn("outbox: the record of a sent draft was not deleted",
+			"code", codeDraftForgetFailed, "error_types", errtype.Chain(err))
 	}
 }
 

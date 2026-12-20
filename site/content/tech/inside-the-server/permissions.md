@@ -9,6 +9,7 @@ code_areas:
   - internal/service/service.go
   - internal/service/accounts.go
   - internal/service/links.go
+  - internal/service/drafts.go
   - internal/service/write.go
   - internal/mcpserver/write_tools.go
   - internal/mcpserver/errors.go
@@ -39,7 +40,7 @@ the only one with actions. A level includes every level under it.
 | 0 | Off | none | Nothing. The agent cannot use the account. |
 | 1 | Read | `ActRead` | Read and search messages, folders and tags. Read an attachment. Read the status of a send. |
 | 2 | Organize | `ActOrganize` | Set flags, add and remove tags, create folders and tags, and move messages between folders. `move_messages` refuses a Trash folder that email-mcp recognizes. |
-| 3 | Draft | `ActDraft` | Save a draft, and move a draft to the Trash with `discard_draft`. |
+| 3 | Draft | `ActDraft` | Save a draft, replace a draft that the agent wrote with `update_draft`, and move a draft to the Trash with `discard_draft`. |
 | 4 | Send | `ActSend` | Send a message, a reply or a forward. Cancel a send. |
 | 5 | Delete | `ActTrash` | Move messages to the Trash. |
 
@@ -69,6 +70,46 @@ allowed when that level is at least the level that the action needs.
 - A refusal has a reason, a sentence for the agent. It names the account by its
   display name or its address, written with `%q`, so a name cannot end the quote
   early or add a line.
+
+## Who wrote a draft
+
+The agent may change a draft that it wrote. It may not change a draft that the
+person wrote: an email with hidden instructions could make the agent rewrite the
+words of the person. So `UpdateDraft` first asks who wrote the draft. It is in
+{{< src "internal/service/drafts.go" >}}.
+
+`CreateDraft` and `UpdateDraft` record each draft that they save in the table
+`drafts`: its ref (the reference of a message: the folder, the UIDVALIDITY and
+the UID) and its Message-ID. `checkAgentDraft` says that the agent wrote a draft
+only when both match a row with the origin `agent`. Each other draft belongs to
+the person, and the agent gets `ErrUserDraft`.
+
+- An IMAP message never changes under its UID. When the person edits a draft in
+  a mail program, the program saves a new message with a new UID, which has no
+  row. So the edited draft belongs to the person.
+- The Message-ID is a second check. After the account is connected to another
+  server, an old ref can name a message that has nothing to do with the row.
+- A header or a tag in the message is no proof. Anyone can write a header, and
+  the agent can add a tag with `tag_messages`.
+- A missing row is always the safe side. When the row cannot be written, the
+  draft is saved and belongs to the person.
+
+`UpdateDraft` checks everything before it saves anything. The swap is in
+`swapDraft`, in this order:
+
+1. `MarkDraftReplaced` marks the row of the old version as replaced. It refuses
+   a draft that waits in the outbox, because the outbox would still send its own
+   copy of the old text. From then on, the outbox takes no message that was made
+   from the old version (`ErrDraftReplaced`). The check and the mark are one SQL
+   statement, and so are the check and the insert in the outbox. So when an
+   update and a send of the same draft run at the same time, only one goes on.
+2. The new version is saved. When that fails, the mark is taken away.
+3. Only then the old version moves to the Trash. So a failure at any point
+   leaves at least one version.
+
+The swap goes on when the caller cancels the call, for at most `swapTimeout`.
+Without this, a cancel after step 2 would leave two versions. Keep this order
+when you change the function.
 
 ## Where each rule is enforced
 

@@ -924,6 +924,7 @@ func TestGetMessagePassesTheBodyOptionsAndCleansEverything(t *testing.T) {
 				HasAttachments: true, Draft: true,
 			},
 			Cc:      []mail.Address{{Email: "cc" + rlo + "@x.example"}},
+			Bcc:     []mail.Address{{Email: "bcc" + rlo + "@x.example"}, {Email: "ok@x.example"}},
 			ReplyTo: []mail.Address{{Email: "rt" + tagA + "@x.example"}},
 			Text:    "body" + zwsp + " text" + tagA,
 			HTML:    "<p>html" + rlo + "</p>",
@@ -954,12 +955,14 @@ func TestGetMessagePassesTheBodyOptionsAndCleansEverything(t *testing.T) {
 	require.Equal(t, true, out["text_left_out"])
 	require.Equal(t, true, out["draft"])
 	require.Empty(t, out["cc_emails"], "an address with a hidden character is not shown as a clean address")
+	require.Equal(t, []any{"ok@x.example"}, out["bcc_emails"])
 	require.Empty(t, out["reply_to_emails"])
 	content := out["untrusted"].(map[string]any)["content"].(map[string]any)
 	require.Equal(t, []any{
 		map[string]any{"field": "from", "address": "a\U0000fffd@x.example"},
 		map[string]any{"field": "to", "address": "t\U0000fffd@x.example"},
 		map[string]any{"field": "cc", "address": "cc\U0000fffd@x.example"},
+		map[string]any{"field": "bcc", "address": "bcc\U0000fffd@x.example"},
 		map[string]any{"field": "reply_to", "address": "rt\U0000fffd@x.example"},
 	}, content["invalid_addresses"])
 	require.Equal(t, "S", content["subject"])

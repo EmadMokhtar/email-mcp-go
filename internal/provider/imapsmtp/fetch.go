@@ -583,9 +583,19 @@ func newMessage(r imapRef, m *imapclient.FetchMessageBuffer, st structure) *mail
 	s.HasAttachments = st.hasAttachments
 	s.HasInvite = st.hasInvite
 
-	msg := &mail.Message{Summary: s, Attachments: attachmentInfos(st)}
+	isHTML := func(p *textPart) bool { return p.html }
+	msg := &mail.Message{
+		Summary:     s,
+		Attachments: attachmentInfos(st),
+		HasHTML:     slices.ContainsFunc(st.shown, isHTML) || slices.ContainsFunc(st.others, isHTML),
+	}
 	if env := m.Envelope; env != nil {
 		msg.Cc = convertAddresses(env.Cc)
+		// The copy of a sent message can have a Bcc too. Only the one of a draft
+		// is needed, to write the draft again.
+		if s.Draft {
+			msg.Bcc = convertAddresses(env.Bcc)
+		}
 		msg.ReplyTo = convertAddresses(env.ReplyTo)
 		msg.MessageID = messageID(env.MessageID)
 		if len(env.InReplyTo) > 0 {

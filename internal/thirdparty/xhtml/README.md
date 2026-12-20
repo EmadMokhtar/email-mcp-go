@@ -4,7 +4,7 @@ This directory is a copy of the HTML parser of `golang.org/x/net/html`, with a
 patch. It is the only third-party code that is copied into this repository.
 
 - **Upstream:** module `golang.org/x/net`, directory `html`.
-- **Version:** exactly `v0.62.0`, the version in `go.mod` (copied from the module
+- **Version:** exactly `v0.64.0`, the version in `go.mod` (copied from the module
   cache: `env -u GOROOT go env GOMODCACHE`).
 - **Licence:** `LICENSE` and `PATENTS` are the files at the root of the upstream
   module. The code is under the BSD licence of the Go authors.

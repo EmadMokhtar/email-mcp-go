@@ -28,11 +28,13 @@ Moving mail to the Trash also needs level 5 first. A level is a number from 0 to
 5 that says what the agent may do with the mail of an account. See [Permission
 levels](/manual/daily-use/permission-levels/).
 
-Two moves of a draft (a message that is saved but not sent) are outside these
+Three moves of a draft (a message that is saved but not sent) are outside these
 rules. The tool `discard_draft` moves a draft to the Trash at level 3, and it
-does not ask you. When the agent sends a saved draft, email-mcp moves that
-draft to the Trash after the mail server takes the message. **Confirm deletes**
-does not apply to either of them.
+does not ask you. The tool `update_draft` saves a new version of a draft at
+level 3, and moves the old version to the Trash. It does not ask you either,
+because it changes only a draft that email-mcp saved. When the agent sends a
+saved draft, email-mcp moves that draft to the Trash after the mail server takes
+the message. **Confirm deletes** does not apply to any of them.
 
 ## The path of a send
 
@@ -173,7 +175,8 @@ So for a recipient with any character outside printable ASCII:
 - The agent cannot type an address that has such characters before the `@`,
   because that part has no ASCII form to compare. A reply or a reply to all that
   reaches such an address still works, and it always asks you. So does a draft
-  that you wrote yourself.
+  that you wrote yourself. When the agent changes a draft of such a reply, it
+  can keep the address.
 - A domain with no exact ASCII form is refused, so the form that you see is the
   form of the domain that the message goes to. This covers a domain that would
   change when it is encoded, such as one with full-width or capital letters. One
