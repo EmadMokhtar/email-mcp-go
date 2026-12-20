@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/EmadMokhtar/email-mcp-go/compare/v0.6.2...v0.7.0) (2026-12-20)
+
+
+### Features
+
+* **mcpserver:** add update_draft to change a saved draft ([#117](https://github.com/EmadMokhtar/email-mcp-go/issues/117)) ([b9dd7b4](https://github.com/EmadMokhtar/email-mcp-go/commit/b9dd7b4cfcbd59dc747bc6cd911cc2ec63e0c14e))
+
 ## [0.6.2](https://github.com/EmadMokhtar/email-mcp-go/compare/v0.6.1...v0.6.2) (2026-11-08)
 
 
