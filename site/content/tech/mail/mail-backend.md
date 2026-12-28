@@ -221,7 +221,14 @@ identity that a server shows when a connection starts.
   root certificates (the list of certificate authorities that the system trusts;
   `RootCAs` replaces it in tests). A certificate authority is a body that signs
   certificates. The code checks the name and the dates first. So "unknown
-  authority" means that the name and the dates are right.
+  authority" means that the name and the dates are right. macOS refuses a
+  server certificate that is valid for more than 825 days (Proton Mail Bridge
+  makes certificates that are valid for 20 years), with an error that has no
+  `x509` type. `asUnknownAuthority` turns that error into "unknown authority",
+  so the person can check the fingerprint and pin it. It does this only for a
+  self-signed certificate that is valid for more than 825 days. Go does not
+  say which rule macOS applied, so such a certificate is also offered when it
+  breaks a second rule. An error with an `x509` type stays as it is.
 
 A certificate that is not accepted gives a `*CertificateUnknownError`. It has
 the protocol (`imap` or `smtp`), the host, the fingerprint, `Pinned` (a pin was
@@ -239,7 +246,7 @@ The table has both:
 | The certificate | A new account | A reconnect |
 |---|---|---|
 | No pin is set. No known authority signed it. The name and the dates are right. | A pin is offered. | `PinChangeAdd`: pin it |
-| No pin is set. The name does not match, the dates are wrong, there is another problem, or the fingerprint is not a SHA-256. | No | `PinChangeRefused`: nothing may change |
+| No pin is set. The name does not match, the dates are wrong, there is another problem (except as described above for a long-lived self-signed certificate), or the fingerprint is not a SHA-256. | No | `PinChangeRefused`: nothing may change |
 | A pin is set. This is another certificate. The name and the dates are right, and no known authority signed it. | No. Only a reconnect may change a pin. | `PinChangeReplace`: pin this one |
 | A pin is set. This is another certificate that a known authority signs for the host. | No | `PinChangeRemove`: stop pinning |
 | A pin is set. This is another certificate with any other problem. | No | `PinChangeRefused` |

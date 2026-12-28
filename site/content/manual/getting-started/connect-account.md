@@ -234,6 +234,10 @@ the certificate (a short, unique code of it). Check it with the bridge, then
 trust it. email-mcp stores the fingerprint and checks it on every connection.
 This is called "certificate pinning". It never turns certificate checks off.
 
+On macOS, email-mcp 0.6.2 and older can show "The certificate is not valid."
+for Proton Mail Bridge, with no box to trust the certificate. Use a newer
+version.
+
 ## Without a browser
 
 On a computer without a browser, use `account add`. It reads the password from
