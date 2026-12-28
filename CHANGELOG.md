@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/EmadMokhtar/email-mcp-go/compare/v0.7.0...v0.7.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **imapsmtp:** let the user trust a mail bridge certificate on macOS ([#122](https://github.com/EmadMokhtar/email-mcp-go/issues/122)) ([a2d32e8](https://github.com/EmadMokhtar/email-mcp-go/commit/a2d32e846a9f5319659bd19074b2cae771d199d8))
+
 ## [0.7.0](https://github.com/EmadMokhtar/email-mcp-go/compare/v0.6.2...v0.7.0) (2026-12-28)
 
 
