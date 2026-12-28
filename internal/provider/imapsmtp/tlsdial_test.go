@@ -410,14 +410,16 @@ func TestDialCertificateReasonDoesNotDependOnPlatform(t *testing.T) {
 // CI runs on Linux, where the verifier never gives an error without a type. So
 // this test makes such an error itself, as the macOS verifier does.
 func TestAsUnknownAuthority(t *testing.T) {
-	newCert := func(name string, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey) {
+	const limit = 825 * 24 * time.Hour
+	newCert := func(name string, lifetime time.Duration, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey) {
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		require.NoError(t, err)
+		start := time.Now().Add(-time.Hour).Truncate(time.Second)
 		tmpl := &x509.Certificate{
 			SerialNumber: big.NewInt(7),
 			Subject:      pkix.Name{CommonName: name},
-			NotBefore:    time.Now().Add(-time.Hour),
-			NotAfter:     time.Now().Add(time.Hour),
+			NotBefore:    start,
+			NotAfter:     start.Add(lifetime),
 		}
 		if parent == nil {
 			parent, parentKey = tmpl, key
@@ -428,8 +430,9 @@ func TestAsUnknownAuthority(t *testing.T) {
 		require.NoError(t, err)
 		return cert, key
 	}
-	selfSigned, selfKey := newCert("bridge", nil, nil)
-	signedByOther, _ := newCert("server", selfSigned, selfKey)
+	selfSigned, selfKey := newCert("bridge", limit+time.Second, nil, nil)
+	shortLived, _ := newCert("bridge", limit, nil, nil)
+	signedByOther, _ := newCert("server", limit+time.Second, selfSigned, selfKey)
 	plain := errors.New("x509: certificate is not standards compliant")
 
 	t.Run("self-signed, error without a type", func(t *testing.T) {
@@ -438,6 +441,11 @@ func TestAsUnknownAuthority(t *testing.T) {
 		var unknownAuthority x509.UnknownAuthorityError
 		require.ErrorAs(t, got, &unknownAuthority)
 		require.ErrorContains(t, got, "not standards compliant")
+	})
+
+	// macOS accepts 825 days, so its error is about another rule.
+	t.Run("self-signed and valid for 825 days or less", func(t *testing.T) {
+		require.Equal(t, plain, asUnknownAuthority(shortLived, plain))
 	})
 
 	t.Run("signed by another certificate", func(t *testing.T) {

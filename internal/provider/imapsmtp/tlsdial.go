@@ -431,16 +431,21 @@ func checkWithoutPin(cfg Config, host string, state tls.ConnectionState) error {
 	return asUnknownAuthority(leaf, err)
 }
 
-// asUnknownAuthority makes the result of the chain check the same on every
-// platform. The macOS verifier has its own rules for server certificates. When
-// a self-signed certificate breaks one of them (a mail bridge makes
-// certificates that are valid for 20 years), macOS does not answer "unknown
-// authority", and Go gives an error without an x509 type. No authority signed
-// such a certificate, so the answer here is x509.UnknownAuthorityError: the
-// user may check the fingerprint and trust it. The text of err is kept.
+// maxServerCertLifetime is the longest validity that macOS accepts for a
+// server certificate.
+const maxServerCertLifetime = 825 * 24 * time.Hour
+
+// asUnknownAuthority handles the long-lived certificate of a mail bridge. The
+// macOS verifier refuses a self-signed certificate that is valid for more than
+// maxServerCertLifetime. It does not answer "unknown authority", and Go gives
+// an error without an x509 type. No authority signed such a certificate, so
+// the answer here is x509.UnknownAuthorityError: the user may check the
+// fingerprint and trust it. The text of err is kept.
 //
-// An error with an x509 type stays as it is, and so does the error of a
-// certificate that is not self-signed.
+// Go does not say which rule the certificate broke. So a long-lived self-signed
+// certificate that also breaks another rule gets the same answer. An error with
+// an x509 type stays as it is, and so does the error of a certificate that is
+// not self-signed or not long-lived.
 func asUnknownAuthority(leaf *x509.Certificate, err error) error {
 	var (
 		unknownAuthority x509.UnknownAuthorityError
@@ -456,7 +461,8 @@ func asUnknownAuthority(leaf *x509.Certificate, err error) error {
 		errors.As(err, &invalid),
 		errors.As(err, &extension),
 		errors.As(err, &roots),
-		!isSelfSigned(leaf):
+		!isSelfSigned(leaf),
+		leaf.NotAfter.Sub(leaf.NotBefore) <= maxServerCertLifetime:
 		return err
 	}
 	return fmt.Errorf("%w (%v)", x509.UnknownAuthorityError{Cert: leaf}, err)

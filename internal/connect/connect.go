@@ -109,6 +109,10 @@ type Certificate struct {
 // authority, so then they are right. A host name that does not match, a
 // certificate out of its time, and a pin that did not match are never offered.
 //
+// A self-signed certificate that is valid for more than 825 days counts as
+// signed by no known authority, also when the system refuses it for a rule that
+// Go does not name (see package imapsmtp).
+//
 // The caller shows the fingerprint and the host and port that the user gave,
 // never another value of the server.
 func CheckCertificate(c *imapsmtp.CertificateUnknownError) Certificate {
