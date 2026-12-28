@@ -221,7 +221,13 @@ identity that a server shows when a connection starts.
   root certificates (the list of certificate authorities that the system trusts;
   `RootCAs` replaces it in tests). A certificate authority is a body that signs
   certificates. The code checks the name and the dates first. So "unknown
-  authority" means that the name and the dates are right.
+  authority" means that the name and the dates are right. The macOS verifier
+  has its own rules for server certificates. A self-signed certificate that
+  breaks one of them (Proton Mail Bridge makes certificates that are valid for
+  20 years) gets an error that has no `x509` type. `asUnknownAuthority` turns
+  that error into "unknown authority", so the person can check the fingerprint
+  and pin it. It does this only for a self-signed certificate. An error with an
+  `x509` type stays as it is.
 
 A certificate that is not accepted gives a `*CertificateUnknownError`. It has
 the protocol (`imap` or `smtp`), the host, the fingerprint, `Pinned` (a pin was
