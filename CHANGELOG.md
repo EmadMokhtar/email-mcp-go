@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.2](https://github.com/EmadMokhtar/email-mcp-go/compare/v0.7.1...v0.7.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **deps:** Bump the go-modules group across 1 directory with 8 updates ([#119](https://github.com/EmadMokhtar/email-mcp-go/issues/119)) ([80f0f49](https://github.com/EmadMokhtar/email-mcp-go/commit/80f0f498494fbd79242ea577cbf9a6d3049f8ff5))
+
 ## [0.7.1](https://github.com/EmadMokhtar/email-mcp-go/compare/v0.7.0...v0.7.1) (2026-12-28)
 
 
