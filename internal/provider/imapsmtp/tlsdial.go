@@ -1,6 +1,7 @@
 package imapsmtp
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -427,7 +428,45 @@ func checkWithoutPin(cfg Config, host string, state tls.ConnectionState) error {
 		Roots:         cfg.RootCAs, // nil means the system roots
 		Intermediates: intermediates,
 	})
-	return err
+	return asUnknownAuthority(leaf, err)
+}
+
+// asUnknownAuthority makes the result of the chain check the same on every
+// platform. The macOS verifier has its own rules for server certificates. When
+// a self-signed certificate breaks one of them (a mail bridge makes
+// certificates that are valid for 20 years), macOS does not answer "unknown
+// authority", and Go gives an error without an x509 type. No authority signed
+// such a certificate, so the answer here is x509.UnknownAuthorityError: the
+// user may check the fingerprint and trust it. The text of err is kept.
+//
+// An error with an x509 type stays as it is, and so does the error of a
+// certificate that is not self-signed.
+func asUnknownAuthority(leaf *x509.Certificate, err error) error {
+	var (
+		unknownAuthority x509.UnknownAuthorityError
+		hostname         x509.HostnameError
+		invalid          x509.CertificateInvalidError
+		extension        x509.UnhandledCriticalExtension
+		roots            x509.SystemRootsError
+	)
+	switch {
+	case err == nil,
+		errors.As(err, &unknownAuthority),
+		errors.As(err, &hostname),
+		errors.As(err, &invalid),
+		errors.As(err, &extension),
+		errors.As(err, &roots),
+		!isSelfSigned(leaf):
+		return err
+	}
+	return fmt.Errorf("%w (%v)", x509.UnknownAuthorityError{Cert: leaf}, err)
+}
+
+// isSelfSigned reports whether cert names itself as its issuer and its own key
+// made the signature.
+func isSelfSigned(cert *x509.Certificate) bool {
+	return bytes.Equal(cert.RawIssuer, cert.RawSubject) &&
+		cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature) == nil
 }
 
 // checkValidTime returns an x509.CertificateInvalidError with the reason
