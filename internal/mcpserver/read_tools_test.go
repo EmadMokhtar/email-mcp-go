@@ -871,7 +871,7 @@ func TestGetMessageBodyFormats(t *testing.T) {
 			args["body_format"] = format
 		}
 		res := e.call("get_message", args)
-		return res.StructuredContent.(map[string]any), res
+		return structured(t, res), res
 	}
 
 	t.Run("text is the default", func(t *testing.T) {
