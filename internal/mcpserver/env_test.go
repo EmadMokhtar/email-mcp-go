@@ -324,8 +324,13 @@ func textOf(t *testing.T, res *mcp.CallToolResult) string {
 func structured(t *testing.T, res *mcp.CallToolResult) map[string]any {
 	t.Helper()
 	require.NotNil(t, res.StructuredContent, "the result has no structured content")
-	m, ok := res.StructuredContent.(map[string]any)
-	require.True(t, ok, "structured content must be an object, got %T", res.StructuredContent)
+	// The MCP client decodes numbers as json.Number. Encode and decode the
+	// content again, so that the tests can compare numbers as float64.
+	b, err := json.Marshal(res.StructuredContent)
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(b, &m), "structured content must be an object")
+	require.NotNil(t, m, "structured content must be an object")
 	return m
 }
 
