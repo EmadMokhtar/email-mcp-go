@@ -30,7 +30,7 @@ ARG BINARY_FROM=source
 # The Go version is the latest stable release, the same as the "stable" Go of
 # the CI. The digest pins the exact image (all platforms). To update it, run:
 #   docker buildx imagetools inspect golang:<version>-trixie
-FROM --platform=$BUILDPLATFORM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS source
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS source
 WORKDIR /src
 # Download the modules first, so Docker can reuse this layer while go.mod and
 # go.sum do not change.

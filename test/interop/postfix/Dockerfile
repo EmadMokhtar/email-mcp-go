@@ -2,7 +2,7 @@
 # built from the Debian image with the Debian postfix package.
 #
 # debian:bookworm-slim
-FROM debian:bookworm-slim@sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde0ac700acee222b6f3
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 # Without the debconf answer, the install would ask how to set Postfix up.
 RUN echo "postfix postfix/main_mailer_type select No configuration" | debconf-set-selections \
